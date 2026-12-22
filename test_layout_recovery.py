@@ -137,6 +137,13 @@ def stream():
         with patch("valuation.service.compute", return_value=p) as solve:
             assert box_stream.sample(job, 38121, 224) is p
             assert solve.call_count == 1 and "layoutRecovery" not in p
+        with patch.object(Evidence, "estimate", side_effect=SearchExhausted("miss")):
+            assert box_stream.sample(job, 259831, 224) is None
+        from valuation.ordered import PartitionLimit
+        with patch.object(Evidence, "estimate", side_effect=PartitionLimit("split")):
+            assert box_stream.sample(job, 259831, 224) == {"pendingGrid":"split"}
+        with patch.object(Evidence, "estimate", side_effect=ValueError("contradiction")):
+            assert box_stream.sample(job, 259831, 224) == {"invalid":"contradiction"}
     assert not hasattr(bank, "stream_retry")
     with patch("valuation.service.compute", return_value=None) as solve:
         assert e.estimate(bank, (), None, recover=False) is None
@@ -198,7 +205,28 @@ def test_sparse_marker():
     assert exceeds_limit.cache_info().hits >= 1
 
 
+def test_exact_count_markers():
+    # Only evidence visible before bidding. No settlement or outcome.
+    from game_rules import CATS, GRADES
+    marks = [dict(x=x,y=y,c=c) for x,y,c in [
+        (5,0,"珠宝饰品"),(8,0,"音像文件"),(5,3,"珠宝饰品"),(4,7,"珠宝饰品")]]
+    e = Evidence.capture("",marks,{8509:79071.43,8206:3,8201:29},(0,0.),confirmed=False)
+    bank = Bank(room=ROOM)
+    post = e.estimate(bank,[],None,224,recover=False)
+    assert supported(post) and packed(post)
+    active = post["w"]>0
+    src = post["source"]
+    assert ((src.v[active]>0).sum(1)==29).all()
+    assert ((src.q[active]==GRADES.index("Z")+1).sum(1)==3).all()
+    mask = src.c[active]==CATS.index("战术装备")+1
+    assert np.allclose((src.v[active]*mask).sum(1)/mask.sum(1),79071.43,atol=.005,rtol=0)
+    with patch("valuation.service.compute",side_effect=[SearchExhausted("miss"),post]) as solver:
+        assert supported(e.estimate(bank,[],None))
+        assert [c.kwargs["n"] for c in solver.call_args_list]==[224,896]
+
+
 if __name__ == "__main__":
+    test_exact_count_markers()
     test_sparse_marker()
     test_exhaustion_does_not_spin()
     recovery()

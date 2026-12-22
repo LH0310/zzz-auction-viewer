@@ -30,6 +30,10 @@ class SearchExhausted(ValueError):
     """The proposal ran out of states or samples, not a proof of contradiction."""
 
 
+class PartitionLimit(SearchExhausted):
+    """The same ambiguous grid exceeds enumeration limits for every seed."""
+
+
 def normalize(x):
     total = x.sum()
     if not np.isfinite(total) or total <= 0:

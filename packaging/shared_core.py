@@ -82,6 +82,8 @@ def verify(read, names, repo=None, ref="main"):
             or b"self.archive.observe(" not in read("app/desktop_core.py")
             or b"original=self.settlement_observer(" not in read("app/native_capture.py")):
         raise ValueError("Missing failure-frame integration")
+    if b'if "pendingGrid" in self.p:' not in read("app/reader.py"):
+        raise ValueError("Missing grid search limit handling")
     print("Shared core verified:",len(actual),"files", "(upstream)" if repo else "(snapshot)")
 
 

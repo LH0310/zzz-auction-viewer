@@ -100,6 +100,24 @@ def scan(im, read):
             full = full[0]+tail[0], full[1]
             body = body[0]+alt[0], body[1]
         entry = parse(full, body)
+        # A few pixels of clipping can erase a label or a terminal digit.
+        # Retry only isolated rows. Never mix OCR halves or join a neighbour.
+        if (entry is None and (not i or y-lines[i-1]>=23)
+                and (i+1==len(lines) or lines[i+1]-y>=23)):
+            alt, detail = read(im, [(487,y-11,807,y+11),(553,y-11,805,y+11)])
+            entry = parse(alt, detail)
+            # A second crop cannot override a confident disagreement.
+            if entry:
+                line = re.sub(r"\s","",full[0])
+                source = SOURCES.get(line[:4])
+                if full[1] >= .79 and source and source != entry[0]:
+                    entry = None
+                elif entry[0] != "skill":
+                    for text, confidence in ((line[4:].lstrip(":："),full[1]),body):
+                        prior = identify(text) if confidence >= .79 else None
+                        if prior and prior != entry[1:]:
+                            entry = None
+                            break
         if entry:
             result.append(entry)
     return result
@@ -145,7 +163,7 @@ class History:
     def poll(self, im, audit):
         """Accept independent reads only while the same page is still visible."""
         self.open = True
-        region = im[72:441, 490:805]
+        region = im[72:441, 487:807]
         if self.sample is not None:
             if _same(region, self.sample):
                 return self.recognized
@@ -177,7 +195,7 @@ class History:
         # Freeze the comparison image, never chase small per-frame changes.
         # Only reuse a complete, already confirmed page. An unresolved row
         # must remain eligible for OCR on later frames.
-        region = im[72:441, 490:805]
+        region = im[72:441, 487:807]
         if self.sample is not None:
             diff = cv.absdiff(region, self.sample)
             if diff.mean() < 2 and np.count_nonzero(diff > 38) < 6:

@@ -686,7 +686,11 @@ class Reader:
                     return valuation_view(None,tiles,hero=self.hero,phase=self.phase,facts=self.facts,
                         spent=self.spent,reference=self.ref,closed=closed,identified=identified,
                         unverified_rare=False,reveals={})
-                if "invalid" in self.p:
+                if "pendingGrid" in self.p:
+                    self.issue=self.p["pendingGrid"]
+                    self.audit["search_exhausted"]=True
+                    self.p=None
+                elif "invalid" in self.p:
                     if self.p.get("exhausted"):
                         self.failed_evidence=key
                         self.audit["search_exhausted"]=True
@@ -1339,6 +1343,7 @@ class Reader:
     else:
         entries=self.history.read(im,self.ocr)
     status=self.history.observe(self,entries)
+    status["bands"]=len(history_panel.bands(im))
     if status['recovered']:
         self.p=self.box=self.pub=self.view=None
         self.rush_key=self.board_request=self.failed_evidence=None

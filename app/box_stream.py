@@ -23,6 +23,7 @@ from game_rules import NEWCOMER_RULES, WEALTHY
 from valuation.calibrate import pooled_price
 from valuation import scene_live
 from valuation.service import supported
+from valuation.ordered import PartitionLimit, SearchExhausted
 from valuation.work import Cancelled, checkpoint, obsolete
 
 SIZE = 896
@@ -325,11 +326,16 @@ def sample(job, seed, size, timing=None, *, compact=False):
                 if timing is not None:timing["quote"] = time.perf_counter()-start
             checkpoint()
         return part, quotes
+    except PartitionLimit as exc:
+        if menu == "first" and size == 224:
+            return {"pendingGrid": str(exc)}
+        return None
+    except SearchExhausted:
+        # A miss is not a completed first quote. Keep other seeds alive and
+        # let the pool escalate the next budget exactly as for low ESS.
+        return None
     except ValueError as exc:
         if menu == "first" and size == 224:
-            from valuation.ordered import SearchExhausted
-            if isinstance(exc, SearchExhausted):
-                return {"invalid": str(exc), "exhausted": True}
             return {"invalid": str(exc)}
         return None
     except (Cancelled, ArithmeticError):
@@ -1046,8 +1052,8 @@ class Stream:
         def submit(work, seed, budget):
             nonlocal pair_count, split_count
             if sig and menu and capacity > 1:
-                if (not pair and not pair_count and capacity>=4 and menu[0]==1
-                        and menu[-1]=="buy" and len(menu[1])>1):
+                if (not pair and not pair_count and capacity>=4
+                        and menu[-1] in ("buy", "lot") and len(menu[1])>1):
                     # Start independent full comparisons on the first free
                     # workers. Keep the same three price-only jobs per six.
                     pair.extend((menu,menu,menu,None,None,None))

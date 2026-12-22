@@ -1,5 +1,6 @@
 """Conditional, non-overlapping 12 by 10 catalogue layouts. Only visible data are fixed."""
 from valuation.work import checkpoint
+from .ordered import PartitionLimit, SearchExhausted
 from functools import lru_cache
 from random import Random
 from bisect import bisect_right
@@ -158,7 +159,7 @@ class Layouts:
         total=sum(shape[3] for shape in shapes)
         results=[]
         def visit(free,path,weight):
-            if len(results)>=4096:raise ValueError('分格组合过多，等待刷新')
+            if len(results)>=4096:raise PartitionLimit('分格组合过多，等待刷新')
             if not free:
                 results.append((path,weight));return
             first=(free&-free).bit_length()-1
@@ -185,7 +186,7 @@ class Layouts:
             for parts,prob in variants:
                 items=[dict(q=q,x=r['x']+x,y=r['y']+y,w=w,h=h) for x,y,w,h in parts]
                 for previous,prior in configs:
-                    if len(nxt)>=4096:raise ValueError('多处格线暂时不清，等待刷新')
+                    if len(nxt)>=4096:raise PartitionLimit('多处格线暂时不清，等待刷新')
                     nxt.append((previous+items,prior*prob))
             # Limit exceptional combinations, never silently use only the first split.
             configs=nxt
@@ -225,11 +226,10 @@ class Layouts:
             if not k:continue
             branch={"partition": True,"physical":True} if proposal and proposal.get("physical") else None
             try:ids,weight,pos=self.sample(parts,closed,facts,int(k),rep,seed=seed+1+j,proposal=branch)
-            except ValueError as e:
-                if str(e)=='没有与轮廓兼容的摆法':continue
-                raise
+            except SearchExhausted:
+                continue
             arrays.append((ids,weight*((prob[j]*n/k) if minimum else 1.),pos))
-        if not arrays:raise ValueError('分格后暂无可行摆法')
+        if not arrays:raise SearchExhausted('分格后暂无可行摆法')
         if proposal and proposal.get('physical'):proposal.update(ordered=True,minimum=0)
         cols=max(x.shape[1] for x,_,_ in arrays)
         def padded(a,fill):
@@ -419,7 +419,7 @@ class Layouts:
             try:
                 paths,weights=propose(self,observed,exact,lower,feasible,grade_area,reserved,need,free,facts,whole,n,seed,proposal,packed=True)
             except Budget as exc:
-                raise ValueError('没有与轮廓兼容的摆法') from exc
+                raise SearchExhausted('没有与轮廓兼容的摆法') from exc
             return self.materialize(paths,weights,rep,seed)
         # With a hidden grade subtotal the placement solver must hit
         # exact residual areas. Sample its conditional count law directly:
@@ -584,7 +584,7 @@ class Layouts:
                 for path,occupied in guided:
                     paths.append(path)
                     weights.append(self.occupancy_weight(occupied))
-        if not paths:raise ValueError('没有与轮廓兼容的摆法')
+        if not paths:raise SearchExhausted('没有与轮廓兼容的摆法')
         if self.count_strata and getattr(self,"wide",False) and not (tiles or facts or closed):
             # Count frequencies already represent packed boxes. The area
             # likelihood should select layouts within each stratum only.

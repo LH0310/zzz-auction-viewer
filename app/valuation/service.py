@@ -360,7 +360,19 @@ class Evidence:
                 # geometries available for each category. For multiple
                 # means go directly to the existing recovery budget once.
                 size = size + size // 2 if len(scopes) == 1 else 896
-        first = solve(size)
+        from .ordered import PartitionLimit, SearchExhausted
+        try:
+            first = solve(size)
+        except PartitionLimit:
+            raise
+        except SearchExhausted:
+            # Standalone readers have no concurrent seeds to rescue them.
+            # Confirmed boards already have a separate packed recovery.
+            if not recover or self.confirmed or samples != 224:
+                raise
+            from .work import checkpoint
+            checkpoint()
+            return solve(max(896, fallback))
         if fallback > size and not supported(first):
             size = fallback
             first = solve(size)

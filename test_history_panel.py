@@ -31,6 +31,13 @@ def test_record():
     frame[19:39,457:543] = (0,207,160)
     frame[84:95,495:750] = 220
     assert history_panel.mode(frame)=="record"
+    second = [("公共线索："+AMOUNT,.97),(AMOUNT,.95)]
+    def cropped(_, boxes):
+        return second if boxes[0][0] == 487 else [("",.2),("",.2)]
+    assert history_panel.scan(frame, cropped) == [("pub",8401,1050000)]
+    def disagreement(_, boxes):
+        return second if boxes[0][0] == 487 else [second[0],(AMOUNT.replace("050","500"),.98)]
+    assert history_panel.scan(frame, disagreement) == []
     r=Reader()
     r.room=r.started=True
     r.hero=5

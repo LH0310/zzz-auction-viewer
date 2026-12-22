@@ -193,7 +193,9 @@ class Plan:
         conditioned,method=self._scope_draws(witness,layout,at,tiles,weights,seed,None,None,assigned)
         matches=(tied & (conditioned.v==amount)).sum(axis=1)
         if ((matches==0)&(weights>0)).any():
-            raise ValueError("综合价格与已知藏品冲突")
+            # Failure of a sampled witness is not a proof about all boxes.
+            from .ordered import SearchExhausted
+            raise SearchExhausted("综合价格候选未通过核对")
         # Final validation multiplies by matches / ties. The conditional
         # proposal has already selected a witness, so pay sum(p_j) / ties.
         weights/=np.maximum(1,matches)
