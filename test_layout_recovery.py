@@ -143,7 +143,64 @@ def stream():
         assert solve.call_count == 1
 
 
+def test_exhaustion_does_not_spin():
+    from reader import Reader
+    reader = Reader()
+    reader.phase = "buy"
+    reader.lastRound = 2
+    reader.hero = 2
+    reader.skill.closed = "CB"
+    reader.current = reader.skill.confirmed = [
+        dict(q="C",x=0,y=0,w=1,h=1), dict(q="B",x=1,y=0,w=1,h=1)
+    ]
+    with patch.object(Evidence, "estimate", side_effect=SearchExhausted("limit")) as estimate:
+        for _ in range(15):
+            reader.issue = None
+            reader.update(None)
+        assert estimate.call_count == 1
+        reader.issue = None
+        reader.facts = {8001:"S"}
+        reader.update(None)
+        assert estimate.call_count == 2
+
+
+def test_sparse_marker():
+    # A partial point inside a wide unobserved prefix. Preserve all thirteen
+    # pre-purchase observations, without reading later clues or the outcome.
+    from dataclasses import replace
+    from valuation.ordered import exceeds_limit
+
+    tiles = [
+        {'x': 11, 'y': 0, 'q': 'C', 'w': 1, 'h': 2},
+        {'x': 7, 'y': 5, 'q': 'C', 'w': 1, 'h': 2},
+        {'x': 2, 'y': 6, 'q': 'C', 'w': 1, 'h': 1},
+        {'x': 2, 'y': 7, 'q': 'C', 'w': 1, 'h': 2},
+        {'x': 6, 'y': 7, 'q': 'C', 'w': 1, 'h': 2},
+        {'x': 0, 'y': 8, 'q': 'C', 'w': 1, 'h': 2},
+        {'x': 3, 'y': 8, 'q': 'C', 'w': 1, 'h': 1},
+        {'x': 9, 'y': 2, 'q': 'S'},
+        {'x': 1, 'y': 6, 'q': 'A', 'w': 1, 'h': 2, 'c': '工业物资'},
+        {'x': 7, 'y': 7, 'q': 'S', 'w': 1, 'h': 2, 'c': '日用服饰'},
+        {'x': 8, 'y': 0, 'q': 'Z', 'w': 3, 'h': 2, 'c': '战术装备'},
+        {'x': 1, 'y': 8, 'q': 'B', 'w': 1, 'h': 1},
+        {'x': 4, 'y': 8, 'q': 'B', 'w': 1, 'h': 1},
+    ]
+    e = Evidence.capture("CB", tiles, {}, (0,0.), confirmed=True)
+    bank = Bank(room=ROOM)
+    exceeds_limit.cache_clear()
+    result = e.estimate(bank, [], None, 224, recover=False)
+    assert supported(result) and packed(result) and result["layoutRecovery"]
+    reference = replace(e,confirmed=False).estimate(bank, [], None, 224, recover=False)
+    np.testing.assert_array_equal(result["v"],reference["v"])
+    np.testing.assert_array_equal(result["w"],reference["w"])
+    again = e.estimate(bank, [], None, 224, recover=False,seed=2121)
+    assert supported(again) and packed(again)
+    assert exceeds_limit.cache_info().hits >= 1
+
+
 if __name__ == "__main__":
+    test_sparse_marker()
+    test_exhaustion_does_not_spin()
     recovery()
     empty_partition()
     geometry()

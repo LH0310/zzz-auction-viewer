@@ -10,6 +10,7 @@ from game_rules import CARDS, CATS, GRADES, ITEMS, ROLES, coins, txt, reveal_fie
 from infer import Bank
 from selection_evidence import SkillReveals, CompleteReveals, clear_inferred
 from valuation.support import Support
+from valuation.ordered import SearchExhausted
 from valuation import scene_live
 from valuation.service import canonical_facts, represented
 from valuation.service import Evidence, supported
@@ -686,12 +687,19 @@ class Reader:
                         spent=self.spent,reference=self.ref,closed=closed,identified=identified,
                         unverified_rare=False,reveals={})
                 if "invalid" in self.p:
+                    if self.p.get("exhausted"):
+                        self.failed_evidence=key
+                        self.audit["search_exhausted"]=True
                     self.issue=self.p["invalid"]
                     self.p=None
             else:
                 try:
                     self.p=evidence.estimate(self.bank,self.room_values,self.opponents,
                             recover=self.phase=="bid" or self.opponents is None)
+                except SearchExhausted as error:
+                    self.failed_evidence=key
+                    self.issue=str(error)
+                    self.audit["search_exhausted"]=True
                 except ValueError as error:self.issue=str(error)
             if not self.issue and not supported(self.p):self.failed_evidence=key
             if not self.p:
@@ -934,7 +942,7 @@ class Reader:
         and not any(self.audit.get(k) for k in ('unstable_grid','deferred_marks','value_conflict',
                     'skill_transition','unverified_rare','picker_open','disputed_rare'))):
         hint=information_hint(private_rows,self.rules.buy_price,self.facts,self.key[0],
-                              {k for _,_,k in self.book.entries},self.tiles)
+                              {k for _,_,k in self.book.entries}.union(self.audit.get("complete_reveals", ())),self.tiles)
         if hint:view.update(hint,mode='read',informationOnly=True)
     self.price_axis.project(view)
     return view
@@ -1324,7 +1332,12 @@ class Reader:
     if history_panel.mode(im)!='record':
         self.history.close()
         return out('read','已有线索','切到「记录」可复核已获线索')
-    entries=self.history.read(im,self.ocr)
+    if self.stream is not None:
+        entries=self.history.poll(im,self.audit)
+        if entries is None:
+            return out('read','已有线索','正在复核本页线索',gridRetained=True)
+    else:
+        entries=self.history.read(im,self.ocr)
     status=self.history.observe(self,entries)
     if status['recovered']:
         self.p=self.box=self.pub=self.view=None

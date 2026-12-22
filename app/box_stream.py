@@ -327,6 +327,9 @@ def sample(job, seed, size, timing=None, *, compact=False):
         return part, quotes
     except ValueError as exc:
         if menu == "first" and size == 224:
+            from valuation.ordered import SearchExhausted
+            if isinstance(exc, SearchExhausted):
+                return {"invalid": str(exc), "exhausted": True}
             return {"invalid": str(exc)}
         return None
     except (Cancelled, ArithmeticError):

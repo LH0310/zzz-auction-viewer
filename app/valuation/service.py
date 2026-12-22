@@ -268,7 +268,6 @@ class Evidence:
             and self.closed in ("CB", "CBA")
             and getattr(bank, "room", PUBLIC.name) != PUBLIC.name
             and hasattr(bank, "layout")
-            and (recover or getattr(bank, "stream_retry", False))
         ):
             return self._solve(bank, values, opponents, samples, seed, recover)
         from .ordered import SearchExhausted
@@ -280,6 +279,11 @@ class Evidence:
             primary = self._solve(bank, values, opponents, samples, seed, recover)
         except SearchExhausted as error:
             failure = error
+        # Even a short first pass can exhaust a deterministic search.
+        # Retry that failure at the same budget. Keep cheap low-ESS polling
+        # unchanged when neither a stream worker nor a recovery was requested.
+        if failure is None and not (recover or getattr(bank, "stream_retry", False)):
+            return primary
         if supported(primary):
             return primary
         checkpoint()

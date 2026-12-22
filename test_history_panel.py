@@ -114,7 +114,37 @@ def test_late_board():
     assert read([better])==("音像文件",)
 
 
+def test_async_history():
+    from concurrent.futures import Future
+    panel=history_panel.History()
+    frame=np.zeros((480,852,3),np.uint8)
+    frame[84:95,495:750] = 220
+    rows=[("pub",8401,1050000)]
+    with patch.object(history_panel._worker,"submit",side_effect=lambda *a: Future()) as submit:
+        for _ in range(12):
+            assert panel.poll(frame,{}) is None
+        assert submit.call_count==1 and not panel.previous
+        job=panel.pending[0]
+        job.set_result((rows,1500))
+        moved=frame.copy()
+        moved[84:95,495:750]=0
+        assert panel.poll(moved,{}) is None
+        assert panel.pending[0]!=job
+        stale=panel.pending[0]
+        panel.close()
+        assert stale.cancelled() and not panel.open
+        assert panel.poll(frame,{}) is None
+        panel.pending[0].set_result((rows,100))
+        assert panel.poll(frame,{})==rows and panel.sample is None
+        panel.previous=set(rows)
+        assert panel.poll(frame,{}) is None
+        panel.pending[0].set_result((rows,100))
+        assert panel.poll(frame,{})==rows
+        assert panel.poll(frame,{})==rows and submit.call_count==4
+
+
 if __name__=="__main__":
+    test_async_history()
     test_record()
     test_retry()
     test_late_board()

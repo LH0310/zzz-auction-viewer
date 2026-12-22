@@ -1,6 +1,10 @@
 """Read already acquired clues. The panel obscures both the grid and live bid."""
 from collections import Counter
 import re
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from time import monotonic
+
 import cv2 as cv
 import numpy as np
 from game_rules import CARDS, CATS, ITEMS
@@ -101,6 +105,32 @@ def scan(im, read):
     return result
 
 
+# Single private OCR engine. A delayed read must never touch the live reader's
+# mutable OCR cache, current frame, or a different match's receipt book.
+_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="auction-history")
+
+
+@lru_cache(1)
+def _engine():
+    from .legacy import RapidOCR
+    return RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1, rec_batch_num=12)
+
+
+def _page(im):
+    from .screen import read_regions
+    started = monotonic()
+    memo = {}
+    def read(image, boxes):
+        return read_regions(image, boxes, "history", memo, _engine())
+    rows = scan(im, read)
+    return rows, round((monotonic() - started) * 1000)
+
+
+def _same(current, old):
+    diff = cv.absdiff(current, old)
+    return diff.mean() < 2 and np.count_nonzero(diff > 38) < 6
+
+
 class History:
     """Separate per-round receipts from a list with no reliable round numbers."""
     def __init__(self):
@@ -108,8 +138,40 @@ class History:
         self.confirmed = set()
         self.skills = set()
         self.open = False
+        self.pending = None
         self.sample = None
         self.recognized = None
+
+    def poll(self, im, audit):
+        """Accept independent reads only while the same page is still visible."""
+        self.open = True
+        region = im[72:441, 490:805]
+        if self.sample is not None:
+            if _same(region, self.sample):
+                return self.recognized
+            self.previous.clear()
+        self.sample = self.recognized = None
+        if self.pending is not None:
+            future, original = self.pending
+            if not future.done():
+                audit["historyPanel"] = dict(pending=True)
+                return None
+            self.pending = None
+            if _same(region, original):
+                if future.exception() is not None:
+                    audit["historyPanel"] = dict(error=type(future.exception()).__name__)
+                    self.previous.clear()
+                    return None
+                rows, ms = future.result()
+                audit["historyOcrMs"] = ms
+                if rows and set(rows) == self.previous and len(rows) == len(bands(im)):
+                    self.sample = original
+                    self.recognized = rows
+                return rows
+            self.previous.clear()
+        self.pending = _worker.submit(_page, im.copy()), region.copy()
+        audit["historyPanel"] = dict(pending=True)
+        return None
 
     def read(self, im, read):
         # Freeze the comparison image, never chase small per-frame changes.
@@ -129,6 +191,9 @@ class History:
         return rows
 
     def close(self):
+        if self.pending is not None:
+            self.pending[0].cancel()
+            self.pending = None
         if self.open:
             self.sample = self.recognized = None
             self.previous.clear()
@@ -162,6 +227,8 @@ class History:
                 if len(old)==1:
                     reader.book.confirm(old[0][:2], k, amount)
             self.confirmed.add((src,k,amount))
+        if "historyOcrMs" in reader.audit:
+            audit["ocrMs"] = reader.audit["historyOcrMs"]
         reader.audit['historyPanel'] = audit
         return audit
 
