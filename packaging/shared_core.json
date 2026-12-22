@@ -24,7 +24,7 @@
   "app/recognition/failure_frames.py": "86069b9b58729d096f7c453741c07ef5b1823e2afd53041493397c128d206efb",
   "app/recognition/fields.py": "c839516bf7cd28372a7591574ce52a8a31194c079f81a7a970376b050bf83df9",
   "app/recognition/grid.py": "8fe62eabd490b9ae4910242111402d53cacca4fd681276d4a4bc5c29d74c78f7",
-  "app/recognition/history_panel.py": "7219471fed68901c4dd3825b24370ade64e7bf60e89aa80ea29429ebd0229c8e",
+  "app/recognition/history_panel.py": "670b361bc0d26beacfa24791c5fde642aec47530408b919437366c001f6a465b",
   "app/recognition/legacy.py": "1c7f1aa6f05a6a8ca9d9f8906178af5ff76b32b2e613078db692d82ace1994d9",
   "app/recognition/livebid.py": "3c48bbbe5da22d2402d156b20b7d8543b35dd5ea783636730cb2af8a474b4b30",
   "app/recognition/lot.py": "cc8137def74c24693fb6576970d6b7d62e3a7b325d17ef884d190c51568d4546",

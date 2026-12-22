@@ -78,8 +78,8 @@ def agent_row(text):
 def parse(whole, detail):
     if whole[1] < .79 or detail[1] < .79:
         return None
-    line = re.sub(r"\s", "", whole[0])
-    detail_text = re.sub(r"\s","",detail[0])
+    line = re.sub(r"\s", "", whole[0]).replace("轮廊","轮廓")
+    detail_text = re.sub(r"\s","",detail[0]).replace("轮廊","轮廓")
     agent = agent_row(line)
     if agent:
         # Body crop starts partway through the source-less row. A truncated
@@ -110,18 +110,26 @@ def parse(whole, detail):
     return (source, *a)
 
 
-def scan(im, read):
+def row_starts(lines):
+    return [i for i,y in enumerate(lines) if not i or y-lines[i-1]>=23]
+
+
+def scan(im, read, *, newest=False):
     lines = bands(im)
     if not lines:
         return []
-    boxes = [(x, y-10, right, y+10) for y in lines
+    # A continuation must not be treated as an independent answer. Read
+    # it separately only when the heading alone cannot determine the row.
+    starts = row_starts(lines)
+    if newest:
+        starts = starts[:2]
+    boxes = [(x, lines[i]-10, right, lines[i]+10) for i in starts
              for x, right in ((491,805), (555,803))]
     words = read(im, boxes)
     result = []
-    for i, y in enumerate(lines):
-        full, body = words[i*2:i*2+2]
-        if i and y-lines[i-1] < 23:
-            continue
+    for j, i in enumerate(starts):
+        y = lines[i]
+        full, body = words[j*2:j*2+2]
         if i+1 < len(lines) and lines[i+1]-y < 23:
             # Both crops can already establish the complete scope before
             # the two-character continuation, whose crop is mostly blank.
@@ -142,8 +150,16 @@ def scan(im, read):
         # Retry only isolated rows. Never mix OCR halves or join a neighbour.
         if (entry is None and (not i or y-lines[i-1]>=23)
                 and (i+1==len(lines) or lines[i+1]-y>=23)):
-            alt, detail = read(im, [(487,y-11,807,y+11),(553,y-11,805,y+11)])
+            # The short highest-grade answer can lose its final Latin
+            # letter in a full-width crop. A narrow retry may only confirm
+            # that card, never a numeric prefix from another clue.
+            grade = any("最高品质为" in norm(s) for s,_ in (full,body))
+            boxes = ([(491,y-10,706,y+10),(551,y-9,718,y+9)] if grade else
+                     [(487,y-11,807,y+11),(553,y-11,805,y+11)])
+            alt, detail = read(im, boxes)
             entry = parse(alt, detail)
+            if grade and entry and entry[1] != 8001:
+                entry = None
             # A second crop cannot override a confident disagreement.
             if entry:
                 line = re.sub(r"\s","",full[0])
@@ -176,13 +192,13 @@ def _engine():
     return RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1, rec_batch_num=12)
 
 
-def _page(im):
+def _page(im, newest=False):
     from .screen import read_regions
     started = monotonic()
     memo = {}
     def read(image, boxes):
         return read_regions(image, boxes, "history", memo, _engine())
-    rows = scan(im, read)
+    rows = scan(im, read, newest=newest)
     return rows, round((monotonic() - started) * 1000)
 
 
@@ -201,6 +217,7 @@ class History:
         self.outlines = set()
         self.graded = set()
         self.open = False
+        self.quick_reads = 0
         self.pending = None
         self.sample = None
         self.recognized = None
@@ -227,12 +244,20 @@ class History:
                     return None
                 rows, ms = future.result()
                 audit["historyOcrMs"] = ms
-                if rows and set(rows) == self.previous and len(rows) == len(bands(im)):
+                if self.quick_reads < 2 and len(bands(im)) > 4:
+                    self.quick_reads += 1
+                    audit["historyNewest"] = True
+                    return rows
+                if rows and set(rows) == self.previous and len(rows) == len(row_starts(bands(im))):
                     self.sample = original
                     self.recognized = rows
                 return rows
             self.previous.clear()
-        self.pending = _worker.submit(_page, im.copy()), region.copy()
+            self.quick_reads = 0
+        # The game prepends new clues. Prioritize two independent reads of
+        # the newest entries, then scan every row. Never cache a partial page.
+        newest = self.quick_reads < 2 and len(bands(im)) > 4
+        self.pending = _worker.submit(_page, im.copy(), newest), region.copy()
         audit["historyPanel"] = dict(pending=True)
         return None
 
@@ -246,7 +271,7 @@ class History:
             if diff.mean() < 2 and np.count_nonzero(diff > 38) < 6:
                 return self.recognized
         rows = scan(im, read)
-        if rows and set(rows) == self.previous and len(rows) == len(bands(im)):
+        if rows and set(rows) == self.previous and len(rows) == len(row_starts(bands(im))):
             self.sample = region.copy()
             self.recognized = rows
         else:
@@ -254,6 +279,7 @@ class History:
         return rows
 
     def close(self):
+        self.quick_reads = 0
         if self.pending is not None:
             self.pending[0].cancel()
             self.pending = None
@@ -308,6 +334,8 @@ class History:
             self.confirmed.add((src,k,amount))
         if "historyOcrMs" in reader.audit:
             audit["ocrMs"] = reader.audit["historyOcrMs"]
+        if reader.audit.get("historyNewest"):
+            audit["newestOnly"] = True
         reader.audit['historyPanel'] = audit
         return audit
 

@@ -150,6 +150,40 @@ def test_async_history():
         assert panel.poll(frame,{})==rows and submit.call_count==4
 
 
+def test_history_priority():
+    from concurrent.futures import Future
+    panel=history_panel.History()
+    frame=np.zeros((480,852,3),np.uint8)
+    for y in (90,105,136,169,201,233):
+        frame[y:y+10,495:740]=220
+    calls=[]
+    def read(_,boxes):
+        calls.append(len(boxes))
+        return [("公共线索：已揭示战术装备品类下全部藏品的品质与品类",.98),
+                ("已揭示战术装备品类下全部藏品的品质与品类",.98),
+                ("显示收藏纪念类藏品的轮廓。",.95),("念类藏品的轮廊。",.94)]
+    rows=history_panel.scan(frame,read,newest=True)
+    assert calls==[4] and rows==[("listed","战术装备",None),("outline","收藏纪念",None)]
+    with patch.object(history_panel._worker,"submit",side_effect=lambda *a: Future()) as send:
+        for quick in (True,True,False):
+            assert panel.poll(frame,{}) is None
+            assert send.call_args.args[-1] is quick
+            panel.pending[0].set_result((rows,40))
+            info={}
+            assert panel.poll(frame,info)==rows and panel.sample is None
+            assert bool(info.get("historyNewest"))==quick
+            panel.previous=set(rows)
+        panel.close()
+        assert panel.quick_reads==0
+    small=np.zeros_like(frame)
+    small[90:100,495:650]=230
+    def clipped(_, boxes):
+        body="本场藏品的最高品质为Z。"
+        full=body if boxes[0][2]==706 else body.replace("Z","")
+        return [("公共线索："+full,.93),(body,.89)]
+    assert history_panel.scan(small,clipped)==[("pub",8001,"Z")]
+
+
 def test_ellen():
     from game_rules import CATS, WEALTHY
     from selection_evidence import Reveal, apply_reveals
@@ -201,6 +235,7 @@ def test_ellen():
 
 if __name__=="__main__":
     test_ellen()
+    test_history_priority()
     test_async_history()
     test_record()
     test_retry()
