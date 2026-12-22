@@ -157,6 +157,11 @@ def _completed(old, group):
     return len(old) < len(group) or any(not w or not q for _, _, w, _, q in old)
 
 
+# These two skills have fixed scope. Other roles either reveal grades,
+# choose a random category, or require an independently identified receipt.
+FIXED_OUTLINES = {12: (1, ("珠宝饰品", "收藏纪念")), 3: (2, ("收藏纪念",))}
+
+
 class SkillReveals:
     """Per-match evidence. Never equate a category icon with a complete reveal.
 
@@ -178,9 +183,65 @@ class SkillReveals:
         self.marker_pending = {}
         self.marker_proof = {}
         self.marker_raw = None
+        self.fixed_votes = {}
+        self.fixed_proof = {}
+        self.fixed_role = None
         self.review = {}
         self.pending = None
         self.blocked = False
+
+    def fixed_outlines(self, reader, tiles, raw, fresh):
+        """Check role-specific outlines without depending on a history click.
+
+        During the introductory animation even consecutive reads can miss
+        items hidden under the portrait. Require a settled portrait or an
+        independent history confirmation, then three full matching grids.
+        """
+        hero = reader.hero
+        if self.fixed_role != hero:
+            self.fixed_votes.clear()
+            self.fixed_proof.clear()
+            self.fixed_role = hero
+        if hero not in FIXED_OUTLINES:
+            return ()
+        start, categories = FIXED_OUTLINES[hero]
+        audit = reader.audit
+        rd = audit.get("round") or reader.lastRound
+        if not rd or rd < start:
+            return ()
+        face = audit.get("portrait") if (audit.get("portrait_score") or 0) >= .85 else None
+        if face not in (None, 0, hero) or audit.get("skill") not in (None, 0, hero):
+            self.fixed_votes.clear()
+            self.fixed_proof.clear()
+            return ()
+        history = getattr(reader,"history",None)
+        active = []
+        for cat in categories:
+            def shapes(rows):
+                group = [t for t in rows if t.get("c")==cat]
+                if not group or any(t.get("region") or t.get("dashed") or
+                                    not t.get("w") or not t.get("h") for t in group):
+                    return ()
+                if history and cat in history.counts and len(group)!=history.counts[cat]:
+                    return ()
+                return tuple(sorted((t["x"],t["y"],t["w"],t["h"]) for t in group))
+
+            group = shapes(tiles)
+            if not group or group != self.fixed_proof.get(cat):
+                self.fixed_proof.pop(cat,None)
+            if fresh:
+                ready = face == hero or (history and cat in history.outlines)
+                if group and ready and group == shapes(raw):
+                    last, n = self.fixed_votes.get(cat,(None,0))
+                    n = n+1 if last==group else 1
+                    self.fixed_votes[cat] = (group,n)
+                    if n>=3:
+                        self.fixed_proof[cat] = group
+                else:
+                    self.fixed_votes.pop(cat,None)
+            if self.fixed_proof.get(cat):
+                active.append(cat)
+        return active
 
     def observe(
         self,
@@ -421,6 +482,8 @@ def apply_reveals(reader, tiles, reveal):
     points = set()
     if skills and clean:
         listed = set(skills.listed)
+        if history and reader.hero == 1:
+            listed.update(history.graded)
         if ellen:
             listed.update(history.counts)
             listed.update(history.graded)
@@ -428,6 +491,7 @@ def apply_reveals(reader, tiles, reveal):
         fresh = raw is not None and raw is not skills.marker_raw
         if fresh:
             skills.marker_raw = raw
+        cats.update(skills.fixed_outlines(reader,tiles,raw,fresh))
         for cat in listed:
             expected = history.counts.get(cat) if ellen else None
             def signature(rows):

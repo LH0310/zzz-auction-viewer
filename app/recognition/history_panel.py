@@ -302,7 +302,11 @@ class History:
                 self.skills.add(k)
                 continue
             if src in ("count", "outline", "graded"):
-                if reader.hero == 3:
+                if reader.hero == 12 and src == "outline" and k in ("珠宝饰品","收藏纪念"):
+                    self.outlines.add(k)
+                elif reader.hero == 1 and src == "graded":
+                    self.graded.add(k)
+                elif reader.hero == 3 and k == "收藏纪念":
                     if src == "count":
                         if k in self.counts and self.counts[k] != amount:
                             audit["conflicts"].append(k)

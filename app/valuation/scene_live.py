@@ -118,7 +118,7 @@ def capture_live(reader, closed, tiles, covered):
     if reader.duplicates:
         reader.duplicates = {
             k for k in reader.duplicates if k in reader.facts and
-            canonical_facts({i:v for i,v in reader.facts.items() if i!=k}, tiles, closed)
+            canonical_facts({i:v for i,v in reader.facts.items() if i!=k}, tiles, closed, evidence.reveal)
             == evidence.facts
         }
         if reader.duplicates:

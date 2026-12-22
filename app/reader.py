@@ -577,7 +577,8 @@ class Reader:
         fresh='candidate_grid' in self.audit,raw=self.audit.get('candidate_grid'),
         purchased=bool(self.clue or any(c.get('given') for c in self.audit.get('offers',()))))
  def compiled_facts(self):
-    return canonical_facts(self.facts,self.tiles,self.key[0] if self.key else "")
+    return canonical_facts(self.facts,self.tiles,self.key[0] if self.key else "",
+                           Evidence.reveal_from_key(self.key or ()))
  def bid_scope(self):
     return (self.venue,self.hero,self.lastRound,self.epoch,tuple(self.book.entries),self.key)
  def covered_bid(self):
@@ -1742,11 +1743,15 @@ class Reader:
     price=current_price(im,self.ocr,self.rules) if im is not None else None
     if price:
         info["currentPrice"]=price
-        # Use the raw weighted samples, including tails outside the chart.
+        # Use the same full candidate weights as the bid decision.
         if post is not None and post.get("_hist") is info["hist"]:
             key=(price,info.get("spent"),self.rules.entry)
-            if self.cover_cache is None or self.cover_cache[0] is not info["hist"] or self.cover_cache[1]!=key:
-                self.cover_cache=(info["hist"],key,break_even(post,price,info.get("spent"),self.rules))
+            if self.cover_cache is None or self.cover_cache[0] is not decision or self.cover_cache[1]!=key:
+                source=post
+                if "_candidates" in decision:
+                    v,w=decision["_candidates"]
+                    source=dict(v=v,w=w)
+                self.cover_cache=(decision,key,break_even(source,price,info.get("spent"),self.rules))
             info["currentCover"]=self.cover_cache[2]
     progress=info.get("progress")
     note=("已稳定 · 继续采样" if progress["stable"] else "继续采样中") if progress else ""

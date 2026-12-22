@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from game_rules import GRADES, PUBLIC, proven_highest
+from game_rules import CARDS, CATS, GRADES, PUBLIC, proven_highest
 from selection_evidence import Reveal, complete_groups, grade_sample
 
 from valuation.calibrate import adjust, price_prior, pooled_price
@@ -19,10 +19,47 @@ def represented(k, seen, reader=None):
     key = getattr(reader, "key", None)
     return bool(key and len(key)>2 and k in reader.facts
                 and all(i in seen for i,_ in key[2])
-                and canonical_facts(reader.facts, reader.tiles, key[0])==key[2])
+                and canonical_facts(reader.facts, reader.tiles, key[0], Evidence.reveal_from_key(key))==key[2])
 
 
-def canonical_facts(facts, tiles, closed=""):
+# Subtotal IDs and mean IDs use different catalogue orders.
+_CATEGORY_MEANS = {CARDS[k]["args"][2]: k for k in range(8509,8515)}
+CATEGORY_PRICES = {
+    CATS[axis-1]: (k, _CATEGORY_MEANS[axis])
+    for k in range(8306,8312) for axis in (CARDS[k]["args"][2],)
+}
+
+
+def _compile_categories(result, tiles, reveal):
+    """A verified cardinality makes a mean and its subtotal interchangeable.
+
+    Preserve the mean proposal and its specialized recovery. Never extrapolate
+    from a few visible markers or a role hypothesis that may be dropped later.
+    """
+    from .constraints import Scope
+
+    sizes = dict(reveal.counts)
+    for c in reveal.explicit:
+        if c not in reveal.categories:
+            continue
+        n = sum(t.get("c")==c for t in tiles)
+        if sizes.setdefault(c, n) != n:
+            sizes[c] = None
+    for c,n in sizes.items():
+        if c not in CATEGORY_PRICES or not n or not 1 <= n <= 120:
+            continue
+        total, mean = CATEGORY_PRICES[c]
+        if total not in result:
+            continue
+        value = result[total]
+        scope = Scope(3, CARDS[mean]["args"][2], total=value,
+                      mean=result.get(mean, round(value/n,2)))
+        if scope.goal(n) is not None:
+            result[mean] = round(value/n,2)
+            del result[total]
+
+
+def canonical_facts(facts, tiles, closed="", reveal=Reveal()):
     """Compile equivalent evidence once for pricing, cache and live receipts.
 
     Keep explicit conflicts for the solver. Only proven absences may remove a
@@ -31,6 +68,8 @@ def canonical_facts(facts, tiles, closed=""):
     if not facts:
         return ()
     result = dict(facts)
+    if reveal.counts or reveal.explicit:
+        _compile_categories(result, tiles, reveal)
     implicit = {}
     known_grades = closed and all(t.get("q") for t in tiles)
     # Every catalogue item has positive area and price. A zero subtotal,
@@ -145,7 +184,7 @@ class Evidence:
         return cls(
             closed,
             tuple(tuple(t.items()) for t in tiles),
-            canonical_facts(facts, tiles, closed),
+            canonical_facts(facts, tiles, closed, reveal),
             tuple(bias),
             confirmed,
             reveal,
@@ -219,6 +258,8 @@ class Evidence:
                     result["openingDraws"] = apply_weights(post)
                 return result
         current = apply_weights(post)
+        if current and self.reveal.counts and not current.get("cellPrice"):
+            current["categoryCounts"] = self.reveal.counts
         if self.scene and not for_pool:
             from .scene_live import apply
             return apply(bank, current, self)

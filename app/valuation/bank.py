@@ -268,9 +268,17 @@ class Bank:
                     and not set(facts) - set(plan.prices) - set(range(8201,8207))):
                 from .service import supported
                 from .work import checkpoint
-                primary = self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)
-                if supported(primary):
-                    return primary
+                # A frozen group stream cannot consume ordered proposals.
+                # Keep the initial route selection and joint-search cases intact.
+                sig = getattr(self, "stream_signature", None)
+                grouped = (sig and len(sig) >= 2 and sig[0] in ("joint-groups", "E/joint-groups")
+                           and sig[1] is False and len(plan.category) >= 2 and len(facts) < 6
+                           and not any(t.get("region") for t in tiles))
+                primary = None
+                if not grouped:
+                    primary = self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)
+                    if supported(primary):
+                        return primary
                 # Sparse means can exhaust all physical proposals. Permit a
                 # separate approximate result, never mixed with ordered draws.
                 checkpoint()

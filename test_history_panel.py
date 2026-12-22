@@ -233,7 +233,61 @@ def test_ellen():
     assert not r.history.counts and not r.disclosures.listed
 
 
+def test_fixed_outlines():
+    from selection_evidence import Reveal,apply_reveals
+    from valuation.service import Evidence
+    r=Reader()
+    r.room=True
+    r.hero=12
+    r.lastRound=1
+    jewels="珠宝饰品"
+    collection="收藏纪念"
+    expected=tuple(sorted((jewels,collection)))
+    tiles=[dict(x=x,y=y,w=w,h=h,c=c) for x,y,w,h,c in (
+        (11,1,1,1,jewels),(1,3,3,3,collection),(2,6,1,2,collection),
+        (6,6,2,2,jewels),(0,0,4,3,collection))]
+    def read(grid,face,raw=None):
+        r.audit=dict(portrait=face,portrait_score=.96,candidate_grid=raw if raw is not None else grid.copy())
+        return apply_reveals(r,grid,Reveal())
+    for _ in range(5):
+        assert not read(tiles[:-1],0).explicit
+    assert not read(tiles,12,tiles).explicit
+    assert not read(tiles,12,tiles).explicit
+    assert not read(tiles,12).explicit
+    proof=read(tiles,12)
+    assert proof.categories==proof.explicit==expected
+    assert Reveal.recorded(dict(hero=12,**proof.fields()))==proof
+    assert Evidence.capture("",tiles,{},(0,0.),reveal=proof).reveal==proof
+    assert read(tiles,0).explicit==expected
+    assert read(tiles[:-1],12).explicit==(jewels,)
+    assert not read(tiles,2).explicit
+    for hero in (1,2,3,5,7,10,None):
+        r.hero=hero
+        for _ in range(4):
+            assert not read(tiles,hero).explicit
+    r.hero=3
+    r.lastRound=2
+    for _ in range(3):
+        proof=read(tiles,3)
+    assert proof.explicit==(collection,)
+    r.hero=12
+    r.lastRound=1
+    entries=[("outline",cat,None) for cat in (*expected,"日用服饰")]
+    for _ in range(2):
+        r.history.observe(r,entries)
+    assert r.history.outlines==set(expected)
+    for _ in range(3):
+        proof=read(tiles,0)
+    assert proof.explicit==expected
+    partial=[dict(t,dashed=True) for t in tiles]
+    for _ in range(4):
+        assert not read(partial,12).explicit
+    r.reset()
+    assert not r.disclosures.fixed_proof and not r.history.outlines
+
+
 if __name__=="__main__":
+    test_fixed_outlines()
     test_ellen()
     test_history_priority()
     test_async_history()

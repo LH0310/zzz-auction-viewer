@@ -380,6 +380,14 @@ def bid_hist(reader, info, post):
         # A pooled update may carry only draws, with the known floor on the original solve.
         floor = (reader.p or {}).get("floor", 0)
         target = max(model.estimate(x), int(floor))
+        low, high = info["q"][0], info["q"][-1]
+        # Do not concentrate the bid on a thin upper tail when the residual
+        # alone exceeds the full central 80% spread. Preserve the known floor.
+        if (model.room == WEALTHY.name and target > high
+                and target - hist["mean"] > high - low and floor <= hist["mean"]):
+            info["positionGuard"] = dict(targetMean=target, baseMean=hist["mean"],
+                                         p10=low, p90=high, reason="upper-tail")
+            return hist
         # Captures repeatedly reuse the same immutable snapshot until the
         # next batch. Never reapply the correction to a previous decision.
         cache = getattr(reader, "_position_cache", None)

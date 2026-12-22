@@ -124,7 +124,62 @@ def test_public_transition():
     assert r.key != key and r.p is not old and not Evidence.scene_from_key(r.key)
 
 
+def test_category_equivalence():
+    from decision.information import quote
+    from selection_evidence import Reveal
+    from valuation.service import represented
+
+    # All six categories, including non-parallel subtotal/mean card IDs.
+    for cat, total, mean in (
+        ("战术装备",8306,8509), ("珠宝饰品",8307,8511), ("音像文件",8308,8512),
+        ("收藏纪念",8309,8513), ("日用服饰",8310,8514), ("工业物资",8311,8510),
+    ):
+        counts = Reveal(counts=((cat,3),))
+        assert canonical_facts({total:100000}, [], reveal=counts) == ((mean,33333.33),)
+        for first, later in ((total,mean),(mean,total)):
+            p = dict(categoryCounts=counts.counts,seen={first})
+            assert quote(None,later,p)[0]==0 and p["_precision"][later]["known"]
+
+    cat="收藏纪念"
+    tiles = [dict(x=x,y=0,c=cat,w=1,h=1) for x in range(3)]
+    revealed = Reveal((cat,),False,(cat,))
+    def evidence(facts, reveal=revealed):
+        return Evidence.capture("",tiles,facts,(0,0.),reveal=reveal)
+    before = evidence({8513:580000})
+    assert before.key == evidence({8309:1740000}).key == evidence({8309:1740000,8513:580000}).key
+    assert before.key != evidence({8309:1740050,8513:580000}).key
+    for unknown in (Reveal(), Reveal((cat,))):
+        assert evidence({8513:580000},unknown).key != evidence({8309:1740000,8513:580000},unknown).key
+    r=Reader()
+    r.phase="pub"
+    r.lastRound=3
+    r.tiles=tiles
+    r.key=before.key
+    r.p=old={"seen":{8513},"completeCategories":(cat,)}
+    r.facts={8513:580000}
+    for _ in range(2):
+        r.record(8309,1740000)
+    assert r.facts[8309]==1740000 and r.p is old and 8309 in r.duplicates
+    assert represented(8309,old["seen"],r)
+    assert quote(None,8309,old)[0]==0 and old["_precision"][8309]["known"]
+
+
+def test_frozen_group_route():
+    from unittest.mock import patch
+
+    bank = Bank(room=WEALTHY.name)
+    facts = {8510:179595.45,8512:519091.67}
+    for sig, calls in [(None, 2), (("importance", True), 2), (("E/joint-groups", False), 1)]:
+        bank.stream_signature = sig
+        with patch.object(bank, "_estimate", return_value=None) as estimate:
+            bank.estimate([dict(x=0,y=0,w=1,h=1)], facts)
+            assert estimate.call_count == calls
+            assert estimate.call_args.kwargs["groups"]
+
+
 if __name__ == "__main__":
+    test_frozen_group_route()
+    test_category_equivalence()
     test_facts()
     test_closure()
     test_distribution()
