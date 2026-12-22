@@ -55,17 +55,11 @@ def stream_budget(evidence, room=None):
 def opening_budget(evidence, room):
     # A small pilot can survive on a handful of ordered layouts even when
     # independent full batches all need the grouped price solver.
+    # Only the paired category path freezes the solver in Bank.estimate.
+    # Retain low-latency previews for the other independently sampled paths.
     if (room == WEALTHY.name and not evidence.closed and evidence.tiles
-            and len(evidence.facts) >= 2):
-        from valuation.constraints import Plan
-        try:
-            plan = Plan(dict(evidence.facts))
-        except (KeyError, ValueError, TypeError):
-            # The designated worker reports contradictions to the reader.
-            return 224
-        if (len(plan.scopes) >= 2 and any(s.mean is not None for s in plan.scopes)
-                and not set(plan.facts) - set(plan.prices) - set(range(8201, 8207))):
-            return stream_budget(evidence, room)
+            and sum(8509 <= k <= 8514 for k, _ in evidence.facts) >= 2):
+        return stream_budget(evidence, room)
     return 224
 
 
@@ -553,19 +547,25 @@ class Mixture:
         return box
 
 
-def grouped_fallback(actual, sig):
-    # Bank.estimate only emits joint-groups after the ordered proposal
-    # fails support. Allow a separate replicated pool, never shared draws.
-    return (sig[1] and not actual[1]
-            and sig[0] in ("importance", "E/importance")
-            and actual[0] in ("joint-groups", "E/joint-groups")
-            and (sig[0] == "importance" or actual[0] == "E/joint-groups")
-            and actual[2:] == sig[2:])
+def alternate_price_route(actual, sig):
+    """A full worker can succeed where the pilot needed groups, or vice versa.
+    Preserve the entire evidence and calibration suffix. Each sampler keeps
+    its own weights, mass normalization, replication gate and card quotes.
+    """
+    if actual[1] == sig[1] or actual[2:] != sig[2:]:
+        return False
+    if str(sig[0]).startswith("E/") and not str(actual[0]).startswith("E/"):
+        return False
+    physical, grouped = (actual, sig) if actual[1] else (sig, actual)
+    solver = str(physical[0]).removeprefix("E/").split("/mass-")[0]
+    return (grouped[0] in ("joint-groups", "E/joint-groups")
+            and solver in ("importance", "conditional", "sampled-membership",
+                           "joint-categories", "joint-projection"))
 
 
 def route_check(actual, sig, categories):
     """Shared by quote workers and final admission. Always recheck on receipt."""
-    if grouped_fallback(actual, sig):
+    if alternate_price_route(actual, sig):
         return False, None
     # The small first solve may have fallen back to visible items only.
     # Only the exact skill disclosure on this evidence can supersede it.
@@ -708,7 +708,7 @@ class Routes:
         if pool.count<2 or (requires_pool_gate(actual) and np.any(pool.effective() < (32,12))):
             return True
         ready = pool.count >= 4 and np.all(pool.effective() >= (48,16))
-        if (recovery or grouped_fallback(actual, sig)) and not ready:
+        if (recovery or alternate_price_route(actual, sig)) and not ready:
             return True
         if self.selected is None:
             self.selected=actual
@@ -722,7 +722,7 @@ class Routes:
                 empirical = (self.room == WEALTHY.name and
                              str(key[0]).startswith("E/") and
                              str(key[0])[2:].split("/mass-")[0] == str(self.sig[0]).removeprefix("E/").split("/mass-")[0])
-                return (not grouped_fallback(key, sig), bool(key[2]), bool(key[3]),
+                return (key[1], bool(key[2]), bool(key[3]),
                         key[-1], empirical, "/mass-" in str(key[0]))
             if rank(actual) > rank(old) and ready:
                 self.selected=actual
@@ -1363,8 +1363,8 @@ class Stream:
                             seed = next(SEEDS)
                             submit(job, seed, size)
                     box = mix.snapshot(evidence)
-                    if grouped_fallback(route, sig):
-                        box["layoutApproximation"] = True
+                    if alternate_price_route(route, sig):
+                        box["layoutApproximation"] = not route[1]
                     if route[-1]:
                         box["streamPrior"] = len(job[3])
                     PriceAxis.prepare(box, self.bounds)

@@ -180,12 +180,11 @@ def test_frozen_group_route():
 def test_sparse_mean_stream():
     from box_stream import Routes, signature, opening_budget, stream_budget, route_check
     tiles = [dict(x=0, y=0, w=2, h=1)]
-    for facts in ({8510:179595.45, 8512:519091.67}, {8510:200000, 8516:100000},
-                  {8510:200000, 8309:1740000}):
+    e = Evidence.capture("", tiles, {8510:179595.45, 8512:519091.67}, (0, 0.))
+    assert opening_budget(e, WEALTHY.name) == stream_budget(e, WEALTHY.name) >= 896
+    for facts in ({8510:179595.45}, {8510:200000, 8516:100000}, {8510:200000, 8309:1740000}):
         e = Evidence.capture("", tiles, facts, (0, 0.))
-        assert opening_budget(e, WEALTHY.name) == stream_budget(e, WEALTHY.name) >= 896
-    e = Evidence.capture("", tiles, {8510:179595.45}, (0, 0.))
-    assert opening_budget(e, WEALTHY.name) == 224
+        assert opening_budget(e, WEALTHY.name) == 224
     base = dict(completeCategories=["收藏纪念"], categoryWeighted=True, catalogueChecked=[8510,8512])
     ordered = signature(dict(base, solver="importance", ordered=True))
     grouped = signature(dict(base, solver="joint-groups", empirical=True))
@@ -210,7 +209,19 @@ def test_sparse_mean_stream():
         bad = list(grouped)
         bad[k] = v
         assert route_check(tuple(bad), ordered, ordered[2])[1]
-    assert route_check(ordered, grouped, ordered[2])[1]
+    assert route_check(ordered, grouped, ordered[2])[1]  # no empirical downgrade
+    for solver in ("conditional/mass-smc", "importance/mass-dp", "sampled-membership"):
+        other = ("E/"+solver, *ordered[1:])
+        assert route_check(grouped, other, other[2]) == (False,None)
+        routes = Routes(grouped, WEALTHY.name, None, grouped[2])
+        for _ in range(3):
+            add(other, 200)
+        assert routes.selected is None
+        add(other, 200)
+        assert routes.selected == other
+        for _ in range(5):
+            add(grouped, 100)
+        assert routes.selected == other
 
 
 if __name__ == "__main__":

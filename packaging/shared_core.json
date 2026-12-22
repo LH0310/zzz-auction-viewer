@@ -1,7 +1,7 @@
 {
   "app/adaptive.py": "7f49f84a11d26ecf38463ee2004421d699003b5374f867a8889f721363e82974",
   "app/alerts.py": "c25ec013b79baaee5de361ffae029c780b609ff8373f594b38559edbb919525c",
-  "app/box_stream.py": "6ffc61cfefd332f5d4b63369a24c443312de6b36016bc0d01cc671e630c19fdc",
+  "app/box_stream.py": "1ef6a10c3b2087fdd1cbe62835b883378b27e89df942276c482bf52fcc8685be",
   "app/contour_cuda.py": "ac7dfc597ed0182a05715840d64f6cfeadfe4e03d3ed6f95c900bedd65c1aec7",
   "app/contour_v2.py": "46aa63a28b9861deb0b69d6420eb72daeefecf503f3f23201346b6cd5539d3ae",
   "app/decision/auction_edge.py": "be293470d403b3617d04a378b7c6a9a3ef77425c0f15e5513118e0387558c15e",
@@ -97,7 +97,7 @@
   "test_catalogue_position.py": "a56a6f6e1525bfb6826a72b103a6eff326133ec073b0a4d8fa6a561649ce7c40",
   "test_clue_review.py": "13117e6f59d460b0fbba95ee4016955899d6d7c2c5a125237cbad8905148639e",
   "test_complete_reveals.py": "110297ed5c8e9a43bc50901873e12d2562fd4f156295efb21e71a04c642e71d3",
-  "test_evidence_equivalence.py": "ddedcba8db1b540e8cc7c7a9d1bc1fcd1a85c08884829cade77bbfd6b0f81804",
+  "test_evidence_equivalence.py": "c52a50dcdebc6c6a6ea413c767a5e098d5ba1ca6e51e55012e4cec1052a06b16",
   "test_failure_frames.py": "21d15539d751b780ee05602288657aa1c4e2756d7650c7b1bea2d95ca6a0ca6d",
   "test_layout_recovery.py": "85942ed0cd257fbbaa407c0810921588eeaa4a7b4e2aebacd500ffcb583bfdd0",
   "test_opening_menu.py": "2a897a6693193c185f2d297a7c65e33e899115b23cd7432f80569ce64daab5a6",
