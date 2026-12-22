@@ -33,6 +33,41 @@ def test_facts():
     assert key(counts) != key({8201: 25, **counts})
 
 
+def test_closure():
+    from valuation.service import represented
+
+    # Highest S excludes Z, but Z absence alone never establishes S.
+    base = {8001: "S", 8204: 13, 8202: 2, 8515: 157904.17, 8310: 287100}
+    for k in (8105, 8206, 8305, 8504):
+        assert canonical_facts({k: 0}, []) == ((8206, 0),)
+        assert canonical_facts(base | {k: 0}, []) == canonical_facts(base, [])
+        assert canonical_facts(base | {k: 1}, []) != canonical_facts(base, [])
+        assert canonical_facts({k: 0, 8205: 1}, []) == canonical_facts(
+            {8001: "S", 8205: 1}, []
+        )
+        assert canonical_facts({k: 0}, []) != canonical_facts({8001: "S"}, [])
+    assert canonical_facts({8001: "A", 8304: 0, 8105: 0}, []) == ((8001, "A"),)
+    # Unrelated point observations do not invalidate a confirmed grade.
+    tiles = [dict(q="A", w=1, h=1), dict(q="S")]
+
+    def closed(f):
+        return canonical_facts(f, tiles, "CBA")
+
+    assert closed({8204: 1, 8103: 1, 8202: 0}) == ()
+    assert closed({8204: 2}) != ()
+    assert closed({8502: 500}) == closed({8303: 500})
+    assert closed({8502: 500, 8303: 550}) != closed({8303: 500})
+    assert closed({8001: "S", 8201: 5}) == closed({8001: "S", 8205: 4})
+    for f in (base, {8305: 0}, {8201: 5, 8502: 500, 8001: "S"}, {8204: 2, 8303: 550}):
+        assert closed(dict(closed(f))) == closed(f)
+    r = Reader()
+    r.tiles = tiles
+    r.facts = {8502: 500}
+    r.key = Evidence.capture("CBA", tiles, r.facts, (0, 0)).key
+    assert represented(8502, {8303}, r)
+    assert not represented(8502, set(), r)
+
+
 def test_distribution():
     # An anchor in row ten rules out boxes ending before cell 118.
     tiles = [
@@ -91,6 +126,7 @@ def test_public_transition():
 
 if __name__ == "__main__":
     test_facts()
+    test_closure()
     test_distribution()
     test_public_transition()
     print(

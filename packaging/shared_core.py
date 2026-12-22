@@ -75,6 +75,8 @@ def verify(read, names, repo=None, ref="main"):
             raise ValueError(f"Shared core mismatch, run packaging/shared_core.py --sync: {sorted(changed)}")
     if b"desktop_stream(NATIVE)" not in read("app/desktop.py"):
         raise ValueError("Missing shared desktop stream entry")
+    if b"scene_live.capture_live(self,closed,tiles,covered)" not in read("app/reader.py"):
+        raise ValueError("Missing common evidence capture")
     print("Shared core verified:",len(actual),"files", "(upstream)" if repo else "(snapshot)")
 
 

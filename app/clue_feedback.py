@@ -37,11 +37,11 @@ def difference(z):
     return "中位不变" if not d else "中位" + ("+" if d > 0 else "−") + money(abs(d))
 
 
-def quality(entry, post, facts):
+def quality(entry, post, facts, reader=None):
     k = entry["id"]
     if "amount" not in entry:
         return "等数值", False
-    if not represented(k, post.get("seen", ())) or facts.get(k) != entry["amount"]:
+    if not represented(k, post.get("seen", ()), reader) or facts.get(k) != entry["amount"]:
         return "待计入", False
     if k in post.get("approxCategory", ()) or k in post.get("coarse", ()):
         return "近似计入", True
@@ -164,7 +164,7 @@ class Feedback:
                     pending = bool(count and named < target)
                     status = "部分计入" if pending else "已计入" if count else "待核格盘"
             else:
-                status, applied = quality(e, p, reader.facts)
+                status, applied = quality(e, p, reader.facts, reader)
                 if k in getattr(reader,"duplicates",()) and amount == reader.facts.get(k):
                     status, applied = "已知信息", False
                 if amount is not None:

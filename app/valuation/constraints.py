@@ -13,7 +13,7 @@ from itertools import accumulate
 from bisect import bisect_right
 
 import numpy as np
-from game_rules import CARDS, CATS, GRADES
+from game_rules import CARDS, CATS, GRADES, grade_signals
 
 # In 50-coin catalogue units. Share one monetary search bound across
 # the rolling count forecast, the oriented prefix and the residual solve.
@@ -120,6 +120,47 @@ class Plan:
                 if k == 8001:
                     amount = GRADES.index(amount) + 1
                 weights *= bank.signal(k) == amount
+        return weights
+
+    def independent_high(self, tiles):
+        """The maximum implies both presence and an upper bound. A bound alone
+        must not turn on a price model calibrated for a hidden highest item.
+        """
+        high = self.facts.get(8001)
+        if not high or any(t.get("q") == high for t in tiles):
+            return False
+        i = GRADES.index(high)
+        return not any(v > 0 for v in grade_signals(self.facts, i))
+
+    def final_weights(self, bank, tiles, *, closed="", categories=(), at=None):
+        """Apply hard evidence after the last draw, including unpriced examples.
+
+        A region can split into several objects, so its observed rectangle
+        count cannot certify the grade count. Explicit category receipts on
+        the other hand are only admitted with individual footprints.
+        """
+        weights = self.likelihood(bank, final=True)
+        if closed:
+            for grade in closed:
+                members = [t for t in tiles if t.get("q") == grade]
+                if not any(t.get("region") for t in members):
+                    weights *= bank.n[GRADES.index(grade)] == len(members)
+        if categories:
+            from .disclosure import category_mask
+
+            weights *= category_mask(categories, bank, tiles)
+        if at is not None:
+            for t in tiles:
+                if "topCell" in t:
+                    from .bank import matches_top_cell
+
+                    weights *= matches_top_cell(bank, at, t["topCell"], t["c"])
+                if "itemId" in t:
+                    weights *= ((at == t["x"] + 12*t["y"]) & (bank.ids == t["itemId"])).any(1)
+                elif categories and t.get("c") in categories:
+                    # Equal totals alone would allow a replacement elsewhere.
+                    code = CATS.index(t["c"]) + 1
+                    weights *= ((at == t["x"] + 12*t["y"]) & (bank.c == code)).any(1)
         return weights
 
     def describe(self, post, method):

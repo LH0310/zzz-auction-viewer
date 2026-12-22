@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from game_rules import PUBLIC, proven_highest
+from game_rules import GRADES, PUBLIC, proven_highest
 from selection_evidence import Reveal, complete_groups, grade_sample
 
 from valuation.calibrate import adjust, price_prior, pooled_price
@@ -10,18 +10,41 @@ from valuation.calibrate import adjust, price_prior, pooled_price
 from .posterior import gap_estimate
 
 
-def represented(k, seen):
+def represented(k, seen, reader=None):
     # A displayed mean may be compiled into its equivalent count and sum.
-    return k in seen or (k in (8502,8503,8504) and k-298 in seen and k-199 in seen)
+    if k in seen or (k in (8502,8503,8504) and k-298 in seen and k-199 in seen):
+        return True
+    # A rewrite can remove any individual card. Only acknowledge a rewritten
+    # input if the posterior covers the *entire* matching canonical request.
+    key = getattr(reader, "key", None)
+    return bool(key and len(key)>2 and k in reader.facts
+                and all(i in seen for i,_ in key[2])
+                and canonical_facts(reader.facts, reader.tiles, key[0])==key[2])
 
 
-def canonical_facts(facts, tiles):
-    """Normalize proved identities only. Keep conflicts for the likelihood check."""
+def canonical_facts(facts, tiles, closed=""):
+    """Compile equivalent evidence once for pricing, cache and live receipts.
+
+    Keep explicit conflicts for the solver. Only proven absences may remove a
+    constraint, never a sample or an unlabelled/partial rectangle.
+    """
+    if not facts:
+        return ()
     result = dict(facts)
-    # All observed members already account for the full grade area.
-    # Positive footprints make an extra member impossible, and vice versa.
-    for i, grade in enumerate("CBASZ"):
-        area, count = 8101+i, 8202+i
+    implicit = {}
+    known_grades = closed and all(t.get("q") for t in tiles)
+    # Every catalogue item has positive area and price. A zero subtotal,
+    # mean or area therefore has the same support as a zero count.
+    for i, grade in enumerate(GRADES):
+        area, count, total = 8101+i, 8202+i, 8301+i
+        if grade in closed and known_grades and all(
+            t.get("w") and t.get("h") and not t.get("dashed") and not t.get("region")
+            for t in tiles if t["q"]==grade
+        ):
+            implicit[count] = sum(t.get("q")==grade for t in tiles)
+        for k in (area, total, 8500+i):
+            if result.get(k)==0 and result.setdefault(count, 0)==0:
+                del result[k]
         if area not in result:
             continue
         members = [t for t in tiles if t.get("q")==grade]
@@ -31,39 +54,59 @@ def canonical_facts(facts, tiles):
                     and result.get(count, len(members))==len(members)):
                 result[count] = len(members)
                 del result[area]
-    if 8201 in result:
-        missing = set(range(8202,8207)).difference(result)
-        if len(missing)==1:
+    # A highest grade also encodes the absence of every higher grade. Use
+    # those counts to solve sums, then keep the single maximum as the proof.
+    high = result.get(8001)
+    if high in tuple(GRADES):
+        for i in range(GRADES.index(high)+1, len(GRADES)):
+            implicit.setdefault(8202+i, 0)
+    for k, n in implicit.items():
+        result.setdefault(k, n)
+    # Each iteration consumes a whole-box count or a displayed mean.
+    while True:
+        if 8201 in result:
+            missing = set(range(8202,8207)).difference(result)
             n = result[8201] - sum(result.get(k,0) for k in range(8202,8207))
-            if n >= 0:
+            if len(missing)==1 and n >= 0:
                 result[missing.pop()] = n
-    if 8201 in result and all(k in result for k in range(8202,8207)):
-        if result[8201] == sum(result[k] for k in range(8202,8207)):
-            del result[8201]
-    # A, S, Z mean and count determine a unique price on the 50-coin lattice.
-    # Even at 120 items the two-decimal display error is less than one coin.
-    for i in (2, 3, 4):
-        mean, count, total = 8500+i, 8202+i, 8301+i
-        if mean not in result:
-            continue
-        n = result.get(count)
-        if n is None and total in result and result[mean] > 0:
-            n = round(result[total] / result[mean])
-        if not n or not 1 <= n <= 120:
-            continue
-        value = 50 * round(n * result[mean] / 50)
-        if (value > 0 and value == result.get(total, value)
-                and abs(value / n - result[mean]) <= .00501):
-            result[count], result[total] = n, value
-            del result[mean]
-    if 8001 in result:
-        grade = result.pop(8001)
-        if proven_highest(result, tiles) != grade:
-            result[8001] = grade
-    if len(result) < len(facts) or result.keys() != facts.keys():
-        # A mean can supply the last count needed for a whole-box identity.
-        # Every rewrite consumes an area, mean, total count or maximum.
-        return canonical_facts(result, tiles)
+                del result[8201]
+            elif not missing and not n:
+                del result[8201]
+        changed = False
+        # A, S, Z means and counts determine a unique 50-coin subtotal.
+        for i in (2, 3, 4):
+            mean, count, total = 8500+i, 8202+i, 8301+i
+            if mean not in result:
+                continue
+            n = result.get(count)
+            if n is None and total in result and result[mean] > 0:
+                n = round(result[total] / result[mean])
+            if not n or not 1 <= n <= 120:
+                continue
+            value = 50 * round(n * result[mean] / 50)
+            if (value > 0 and value == result.get(total, value)
+                    and abs(value / n - result[mean]) <= .00501):
+                result[count], result[total] = n, value
+                del result[mean]
+                changed = True
+        if not changed:
+            break
+    # S present + Z absent and highest S must route to the same sampler.
+    # Z presence alone already proves the maximum, requiring no extra fact.
+    if high is not None or result.get(8206)==0:
+        result.pop(8001, None)
+        proved = proven_highest(result, tiles)
+        if high is None:
+            high = proved
+        if high is not None and not (high=="Z" and high==proved):
+            result[8001] = high
+            if high in tuple(GRADES):
+                for i in range(GRADES.index(high)+1, len(GRADES)):
+                    if result.get(8202+i)==0:
+                        del result[8202+i]
+    for k,n in implicit.items():
+        if result.get(k)==n:
+            del result[k]
     return tuple(sorted(result.items()))
 
 
@@ -86,9 +129,11 @@ class Evidence:
             for t in tiles
         ]
         confirmed = confirmed is not False and confirmed_grid(closed, tiles)
+        # Quality coverage supersedes a role-selection heuristic only.
+        # A purchased category remains complete across all skill transitions.
         if closed:
-            reveal = Reveal()
-        elif reveal.categories:
+            reveal = Reveal(reveal.explicit, False, reveal.explicit)
+        if reveal.categories:
             groups = complete_groups(tiles)
             explicit = tuple(c for c in reveal.explicit if any(t.get("c")==c for t in tiles)
                              and all(t.get("w") and t.get("h") and not t.get("region")
@@ -100,7 +145,7 @@ class Evidence:
         return cls(
             closed,
             tuple(tuple(t.items()) for t in tiles),
-            canonical_facts(facts, tiles),
+            canonical_facts(facts, tiles, closed),
             tuple(bias),
             confirmed,
             reveal,
@@ -184,7 +229,8 @@ class Evidence:
         # selection, unlike a directly read subtotal. Try it on isolated layouts.
         # If unsupported, preserve every actual price, label and footprint.
         cats = self.reveal.categories
-        if not (cats and hasattr(bank, "layout") and bank.room != PUBLIC.name):
+        if not (cats and hasattr(bank, "layout") and
+                (bank.room != PUBLIC.name or self.reveal.explicit)):
             return self._estimate(bank, values, opponents, samples, seed, recover)
         from .disclosure import restrict
         from .conditioned import Budget

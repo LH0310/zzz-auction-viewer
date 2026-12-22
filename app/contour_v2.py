@@ -150,6 +150,21 @@ def weights(path=WEIGHTS):
             v.flags.writeable=False
     return net
 
+def cuda_fallback(error, live=False):
+    """Privacy-safe reason and optional CUDA code for diagnostics and UI."""
+    import re
+    match=re.fullmatch(r'cu[A-Za-z0-9_]+ (\d{1,5})',error or '')
+    code=int(match[1]) if match else None
+    reason={2:'memory',35:'driver_version',100:'no_device',209:'kernel',222:'kernel',
+            803:'driver_version',804:'driver_version'}.get(code)
+    if not reason:
+        if live:reason='runtime'
+        elif error in ('OSError','FileNotFoundError'):reason='driver'
+        elif error in ('CUDA parity','CUDA glyph parity','PTX checksum','CUDA rim parity'):reason='self_test'
+        else:reason='initialization' if error else 'not_initialized'
+    return reason,code
+
+
 class Decoder:
     def __init__(self,path=WEIGHTS):
         self.error=None
@@ -159,6 +174,8 @@ class Decoder:
         self.backend=None
         self.cuda_error=None
         self.grid_cuda_calls=0
+        self.cuda_failed_live=False
+        self.cpu_requested=False
         try:
             net=weights(path)
             probe=np.zeros((300,360,3),np.uint8)
@@ -172,7 +189,8 @@ class Decoder:
         if self.backend is not None:return True
         if self.net is None or self.cuda_error:return False
         import os
-        if os.environ.get('AUCTION_GRID_RUNTIME','').lower()=='cpu':return False
+        self.cpu_requested=os.environ.get('AUCTION_GRID_RUNTIME','').lower()=='cpu'
+        if self.cpu_requested:return False
         backend=None
         try:
             from contour_cuda import CudaGrid
@@ -220,7 +238,12 @@ class Decoder:
 
     def status(self):
         backend=self.backend
-        return dict(model=NAME if self.net is not None else 'legacy-v28',
+        reason=code=None
+        if backend is None:
+            if self.net is None:reason='grid_model'
+            elif self.cpu_requested:reason='forced_cpu'
+            else:reason,code=cuda_fallback(self.cuda_error,self.cuda_failed_live)
+        return dict(fallback=reason,cudaCode=code,model=NAME if self.net is not None else 'legacy-v28',
                     runtime='cuda' if backend is not None else 'numpy-cpu',
                     device=backend.name if backend is not None else None,
                     cudaError=self.cuda_error,weights=SHA256[:12] if self.net is not None else None,

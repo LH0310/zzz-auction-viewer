@@ -328,12 +328,6 @@ class Bank:
                 conditioned = bank
             else:
                 conditioned,method=plan.condition(bank,self.layout,at,tiles,weight,seed,prepaid=proposal.get("prepaid"),pilot=proposal.get("pilot"))
-            for tile in tiles:
-                if "topCell" in tile:
-                    weight *= matches_top_cell(conditioned, at, tile["topCell"], tile["c"])
-            if getattr(self.layout, "complete_categories", None):
-                from .disclosure import enforce
-                enforce(self.layout, conditioned, tiles, weight)
             if not weight.any():return None
             if plan.prices:
                 # Preserve whole 12-draw layout blocks, including the two
@@ -351,7 +345,8 @@ class Bank:
             if (self.room == NEWCOMER_RULES.name and closed == "CB" and proposal.get("ordered")
                     and not any("topCell" in t or ("itemId" in t and ITEMS[t["itemId"]][0] == "A")
                                 for t in tiles)
-                    and 8001 in facts and (plan.category or any(8202 <= k <= 8206 for k in facts))
+                    and plan.independent_high(tiles)
+                    and (plan.category or any(8202 <= k <= 8206 for k in facts))
                     and all(k == 8001 or k in plan.category or 8202 <= k <= 8206 for k in facts)):
                 from .premium import draw
                 ids, weight = draw(conditioned.ids, weight, plan, seed)
@@ -366,7 +361,10 @@ class Bank:
                 sampled, draws = redraw(pressure, conditioned.ids, at, tiles, facts, seed)
                 if draws:
                     conditioned = Bank(sampled, room=self.room)
-            post = conditioned.evaluate(tiles, plan, weight, log_partition=proposal.get("logPartition"))
+            post = conditioned.evaluate(
+                tiles, plan, weight, log_partition=proposal.get("logPartition"),
+                closed=closed, categories=getattr(self.layout,"complete_categories",()), at=at,
+            )
             if post and draws:
                 post["pressureDraws"] = draws
             if post:plan.describe(post,method)
@@ -409,13 +407,6 @@ class Bank:
                         post["scanHits"]=np.ones(len(post["w"]),bool)
                 elif closed == "CBA" and not regions:
                     apply_scan_evidence(post, tiles, proposal.get("cover"))
-                for tile in tiles:
-                    if "itemId" not in tile:
-                        continue
-                    active = post["w"] > 0
-                    hit = (at == tile["x"] + 12 * tile["y"]) & (post["source"].ids == tile["itemId"])
-                    if not hit[active].any(1).all():
-                        raise ValueError("锁定藏品与小计冲突")
                 if "split" in proposal:
                     # Two hypotheses for the same observations. A guided
                     # draw always satisfies the A-area clue, so raw sample
@@ -448,9 +439,9 @@ class Bank:
                 if closed == "CB":
                     post["packing"] = gap_estimate(tiles, post, facts)
             return post
-        return self.evaluate(tiles, Plan(facts), weights)
+        return self.evaluate(tiles, Plan(facts), weights, closed=closed)
 
-    def evaluate(self, tiles, plan, weights=None, *, log_partition=None):
+    def evaluate(self, tiles, plan, weights=None, *, log_partition=None, closed="", categories=(), at=None):
         facts=plan.facts
         valid = np.ones(len(self.total), bool)
         w = np.ones(len(valid)) if weights is None else weights.copy()
@@ -483,7 +474,7 @@ class Bank:
         v = self.total.copy()
         # Final verification is the same for all proposals, including a
         # fixed externally supplied bank. No synthetic price substitutions.
-        w *= plan.likelihood(self,final=True)
+        w *= plan.final_weights(self, tiles, closed=closed, categories=categories, at=at)
         floor=max([floor]+[facts[k] for k in (8401,8402) if k in facts])
         valid &= v >= floor
         w *= valid

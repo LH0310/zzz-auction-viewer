@@ -67,6 +67,68 @@ def test_reveals():
     assert canonical_facts(f,[]) == canonical_facts(f | {8206:1,8001:"Z"},[])
 
 
+def test_progressive_receipt():
+    from game_rules import VENUES
+    from valuation.bank import Bank
+    from valuation.service import supported
+    from valuation.disclosure import category_mask
+
+    cat = CATS[2]
+    tile = dict(x=0, y=0, w=1, h=1, q="C", c=cat)
+    tracker = Reader()
+    tracker.room = True
+    tracker.hero = 2
+    tracker.phase = "pub"
+    tracker.epoch = ("pub", 1)
+    tracker.clue = 5004
+    tracker.audit = dict(picture_category=cat)
+    tracker.book.entries["pub", 1, 5004] = dict(marks=[dict(c=CATS[0])])
+    # A progressive skill covers C, while the picture can include S.
+    extra = dict(x=1, y=0, w=1, h=1, q="S", c=CATS[4])
+    try:
+        tracker.skill.observe_tiles([tile], 1, {}, [extra])
+    except ValueError:
+        pass
+    tracker.skill.observe_tiles([tile], 1, {}, [extra])
+    assert tracker.skill.measured == [tile, extra]
+    tracker.reveal_grid = tracker.skill.measured
+    for _ in range(2):
+        assert not apply_reveals(tracker, [tile], Reveal()).explicit
+    tracker.audit = {}
+    tracker.reveal_grid = [tile]
+    tag = apply_reveals(tracker, [tile], Reveal())
+    assert tag.explicit == (cat,)
+    assert Reveal.recorded(dict(hero=2, **tag.fields())) == tag
+    assert 1001 in tag.fields([1001])["complete_reveals"]
+    # Quality coverage is independent of a directly observed category.
+    e = Evidence.capture("C", [tile], {}, (0, 0), reveal=tag)
+    assert e.reveal == tag
+    assert e.key != Evidence.capture("C", [tile], {}, (0, 0)).key
+    for room in VENUES:
+        p = e.estimate(Bank(room=room), (), None, samples=128)
+        assert supported(p) and p["completeCategories"] == (cat,)
+        assert category_mask((cat,), p["source"], [tile])[p["w"] > 0].all()
+    with patch.object(Evidence, "_estimate", return_value=None) as estimate:
+        assert e.estimate(Bank(room=room), (), None) is None
+        assert all(call.args[0].layout.complete_categories == {cat}
+                   for call in estimate.call_args_list)
+    # A second category disagreement invalidates the receipt's target.
+    tracker.audit = dict(picture_category=CATS[0])
+    assert not apply_reveals(tracker, [tile], Reveal()).explicit
+
+    # An independently locked icon may supply a category for a fresh outline.
+    tracker.reset()
+    tracker.room = True
+    raw = dict(x=0, y=0, w=1, h=1, q="S")
+    tracker.identity.locked[0, 0, 1, 1] = (1, 1., 1.)
+    tracker.book.entries["lot", 1, 7003] = {}
+    tiles, _ = tracker.identity.apply([raw])
+    for _ in range(2):
+        tracker.reveal_grid = [raw]
+        tag = apply_reveals(tracker, tiles, Reveal())
+    assert tag.explicit == (CATS[4],)
+
+
 def test_budget():
     s = SimpleNamespace(workers=12, target=1, slow=0, changed=0, bidding=True,
                         last_spike=0, plan=None, adaptive=True, cool_until=0)
@@ -92,5 +154,6 @@ def test_budget():
 
 if __name__ == "__main__":
     test_reveals()
+    test_progressive_receipt()
     test_budget()
     print("PASS complete reveals, duplicate facts, latency and coefficient parity")

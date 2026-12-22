@@ -8,11 +8,11 @@ import numpy as np
 from game_rules import PUBLIC, BY_BUY, BY_STEP, MAX_RUSH_READING, MAX_CARD_READING
 from game_rules import CARDS, CATS, GRADES, ITEMS, ROLES, coins, txt, reveal_fields
 from infer import Bank
-from selection_evidence import SkillReveals, CompleteReveals, apply_reveals, clear_inferred
+from selection_evidence import SkillReveals, CompleteReveals, clear_inferred
 from valuation.support import Support
 from valuation import scene_live
 from valuation.service import canonical_facts, represented
-from valuation.service import Evidence, calibration_bias, confirmed_grid, supported
+from valuation.service import Evidence, supported
 from valuation.posterior import distribution as distribution, quantiles as quantiles
 from presentation import PriceAxis, out, wait, valuation_view
 from decision.rush import compare as compare_rush
@@ -131,7 +131,7 @@ class Reader:
     self.category_votes=None
     self.rush_key=None;self.rush_result=None;self.button=None
     self.top_pending=None;self.top_mark=None
-    self.disclosures=SkillReveals();clear_inferred(self);self.complete=CompleteReveals()
+    self.disclosures=SkillReveals();clear_inferred(self);self.complete=CompleteReveals();self.reveal_grid=None
     self.generic=StableObjects();self.clue=None;self.phase_base=[];self.epoch=None
     self.final_grid=None;self.final_snapshot=None
     self.final_evidence=None;self.final_observations={}
@@ -199,7 +199,7 @@ class Reader:
         self.feedback=Feedback()
         self.pub=None;self.view=None;self.last_full=None
         self.top_pending=None;self.top_mark=None
-        self.disclosures=SkillReveals();clear_inferred(self);self.complete=CompleteReveals()
+        self.disclosures=SkillReveals();clear_inferred(self);self.complete=CompleteReveals();self.reveal_grid=None
         self.generic=StableObjects();self.clue=None;self.epoch=None
         self.recheck=None;self.category_votes=None;self.failed_evidence=None;self.key=None;self.refiner.reset()
         self.frames=Frames();self.board_state=BoardState()
@@ -312,6 +312,7 @@ class Reader:
     self.grid_input['result']=observed(self)
 
  def _prepare_grid(self,im,r,detected,ref,now):
+    self.reveal_grid=None
     self.ref=ref if ref==self.last_ref else None;self.last_ref=ref
     role=2 if self.role=='miyabi' else (None if self.role=='general' else detected)
     if role and (not self.hero or role==2):
@@ -427,6 +428,7 @@ class Reader:
         generic=self.generic,has_estimate=self.p is not None,audit=self.audit,
         cached_grid=self.final_grid,current=self.current,grid_disputed=self.grid_disputed)
     scan.observe(im,r,now,full_item)
+    self.reveal_grid=scan.receipt_grid
     self.current,self.skill,self.issue=scan.current,scan.skill,scan.issue
     self.final_grid,self.grid_disputed=scan.cached_grid,scan.grid_disputed
     if self.recheck and self.current and not self.issue and not self.grid_disputed:
@@ -563,6 +565,8 @@ class Reader:
             self.audit.get(k) for k in ('verified_subset','unstable_grid','unverified_rare','deferred_marks','picker_open')),
         fresh='candidate_grid' in self.audit,raw=self.audit.get('candidate_grid'),
         purchased=bool(self.clue or any(c.get('given') for c in self.audit.get('offers',()))))
+ def compiled_facts(self):
+    return canonical_facts(self.facts,self.tiles,self.key[0] if self.key else "")
  def bid_scope(self):
     return (self.venue,self.hero,self.lastRound,self.epoch,tuple(self.book.entries),self.key)
  def covered_bid(self):
@@ -571,7 +575,7 @@ class Reader:
     if (not self.room or self.collection.conflict or self.grid_disputed or self.issue
         or not self.key or not self.p or not self.current or self.current!=self.tiles
         or self.bid_proof!=self.bid_scope()
-        or self.key[2]!=canonical_facts(self.facts,self.tiles)
+        or self.key[2]!=self.compiled_facts()
         or (self.hero==2 and self.skill.closed!=self.key[0])):
         return False
     return True
@@ -625,23 +629,8 @@ class Reader:
     tiles=self.marked_top(tiles)
     if self.phase in ("buy","pub","lot","gift") and self.key and not self.issue:
         tiles=retain_tile_order(self.tiles,tiles)
-    bias=calibration_bias(self.phase,self.lastRound,self.hero,closed,
-                          self.grid_disputed,self.audit,self.bias)
-    # The skill tracker must have confirmed the actual footprints. A
-    # round label alone is insufficient during a partial capture.
-    confirmed=bool(self.skill.confirmed) and confirmed_grid(closed,tiles,self.grid_disputed,self.audit)
-    reveal=Evidence.reveal_from_key(self.key) if covered else self.observe_selection(tiles)
-    if not covered:reveal=apply_reveals(self,tiles,reveal)
-    evidence=scene_live.capture(self,closed,tiles,bias,confirmed,reveal)
-    self.audit.pop("skill_categories",None)
-    self.audit.pop("random_grades",None)
-    self.audit.update(evidence.reveal.fields())
-    self.audit['valuation_input']=dict(closed=evidence.closed,confirmed=evidence.confirmed,scene=evidence.scene)
+    evidence=scene_live.capture_live(self,closed,tiles,covered)
     key=evidence.key
-    if self.duplicates:
-        self.duplicates={k for k in self.duplicates if k in self.facts and
-            canonical_facts({i:v for i,v in self.facts.items() if i!=k},tiles)==evidence.facts}
-        if self.duplicates:self.audit['redundantFacts']=sorted(self.duplicates)
     if covered:
         if key!=self.key:
             self.final_grid=None
@@ -709,7 +698,7 @@ class Reader:
                 # A different set of contours invalidates the last quote
                 # even when round and numeric clues have not changed.
                 self.view=None;self.pub=None
-    if self.stream or self.opponents is not None:self.p=self.refiner.poll(self,self.p,key,bias)
+    if self.stream or self.opponents is not None:self.p=self.refiner.poll(self,self.p,key,evidence.bias)
     if self.stream and not supported(self.p) and self.failed_evidence==key:
         recovered=self.stream.recover(self,evidence)
         if recovered:
@@ -783,9 +772,9 @@ class Reader:
     if source[0]!='derived':self.book.confirm(source,key,v)
     else:self.audit['derived_highest']=v
     if key not in self.facts:
-        before=canonical_facts(self.facts,self.tiles)
+        before=self.compiled_facts()
         self.facts[key]=v
-        if canonical_facts(self.facts,self.tiles)==before:
+        if self.compiled_facts()==before:
             self.duplicates.add(key)
         else:
             self.p=None
@@ -939,7 +928,7 @@ class Reader:
     self.feedback.observe(self,view,fact_value)
     self.add_preview(view)
     if (private_rows and self.phase=='buy' and self.key and self.key==self.failed_evidence
-        and self.key[2]==canonical_facts(self.facts,self.tiles) and not self.grid_disputed
+        and self.key[2]==self.compiled_facts() and not self.grid_disputed
         and not self.reset_vote and not self.endVotes and not view.get('q')
         and not view.get('catalogueSupport',{}).get('conflict')
         and not any(self.audit.get(k) for k in ('unstable_grid','deferred_marks','value_conflict',
@@ -997,7 +986,7 @@ class Reader:
                     view.update(reason="已知下限 "+coins(proof["floor"])+" · 暂不报价")
                 return
     if (self.issue in (None,SPARSE) and self.tiles
-        and self.key and self.key[2]==canonical_facts(self.facts,self.tiles)
+        and self.key and self.key[2]==self.compiled_facts()
         and not self.grid_disputed and self.key==self.failed_evidence):
         # Price proofs always precede relaxed previews and old estimates.
         token=(self.venue,self.key)
@@ -1057,7 +1046,7 @@ class Reader:
     if self.facts:
         view['facts']=[txt(k)+' '+fact_value(k,v) for k,v in self.facts.items()]
         k=next(reversed(self.facts))
-        applied=bool(view.get('q') and self.p and represented(k,self.p.get('seen',())))
+        applied=bool(view.get('q') and self.p and represented(k,self.p.get('seen',()),self))
         source=self.received.get(k)
         view['lastFact']=dict(id=k,label=txt(k),value=fact_value(k,self.facts[k]),applied=applied,
                               source=source[0] if source else None,round=source[1] if source else None)
@@ -1086,7 +1075,7 @@ class Reader:
             view['title']='公示 · '+txt(k)
             reveal=view.get('reveal')
             if k in self.facts:
-                view['reason']=fact_value(k,self.facts[k])+(' · 已纳入估值' if view.get('q') and self.p and represented(k,self.p.get('seen',())) else ' · 已记录')
+                view['reason']=fact_value(k,self.facts[k])+(' · 已纳入估值' if view.get('q') and self.p and represented(k,self.p.get('seen',()),self) else ' · 已记录')
                 if k in self.duplicates:view['reason']=fact_value(k,self.facts[k])+' · 已知信息'
                 if k==8002 and view.get('unitNote'):view['reason']=view['unitNote']
                 if view.get('q') and self.p and k in self.p.get('meanProof',{}):
@@ -1214,7 +1203,7 @@ class Reader:
     if (not self.stream or not self.room or not self.started or not self.key or not self.p
         or self.final_seen or self.collection.conflict or self.issue or self.grid_disputed
         or self.endVotes or self.reset_vote or self.done or not self.transition_until
-        or time.monotonic()>self.transition_until or self.key[2]!=canonical_facts(self.facts,self.tiles)
+        or time.monotonic()>self.transition_until or self.key[2]!=self.compiled_facts()
         or self.audit.get('unstable_grid') or self.audit.get('skill_transition')
         or self.audit.get('value_conflict') or self.audit.get('deferred_marks')
         or self.continuation_scope!=(self.venue,self.hero,self.lastRound,self.key)
@@ -1257,7 +1246,7 @@ class Reader:
         or self.endVotes or self.reset_vote or self.final_seen or not self.key or not self.started
         or self.lastRound not in (1,2,3,4) or not self.transition_until or now>self.transition_until):
         return
-    if self.key[2]!=canonical_facts(self.facts,self.tiles):return
+    if self.key[2]!=self.compiled_facts():return
     self.audit['transition']=True
     if not self.current and self.tiles:
         # A failed contour scan just before a rush wipes current, not the

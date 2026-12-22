@@ -44,9 +44,13 @@ class Reveal(NamedTuple):
             return cls(random_grades=True)
         return cls()
 
-    def fields(self):
+    def fields(self, proved=()):
         if self.categories:
-            return dict(skill_categories=self.categories)
+            fields = dict(skill_categories=self.categories)
+            if self.explicit:
+                fields["complete_reveals"] = sorted(set(proved).union(
+                    k for k in range(7001, 7007) if CATS[CARDS[k]["args"][1]-1] in self.explicit))
+            return fields
         if self.random_grades:
             return dict(random_grades=True)
         return {}
@@ -290,14 +294,19 @@ class CompleteReveals:
         return tuple(sorted((t["x"], t["y"], t.get("w"), t.get("h"),
                              t.get("q") if key == 1002 else None) for t in group))
 
-    def observe(self, entries, tiles, raw, reliable):
+    def observe(self, entries, tiles, raw, reliable, identity=None):
         keys = {k for _, _, k in entries if k in (1001, 1002)
                 or 3001 <= k <= 3005 or 7001 <= k <= 7006}
         # A random category receipt names its targets only through the
         # changes attributed to that card. Never guess from the whole board.
         for (_, _, k), entry in entries.items():
             if k in (5001, 5002, 5004):
-                names = {t.get("c") for t in entry.get("marks", ())}
+                # The two matching OCR reads are stronger than a diff of
+                # icons, which can include an old item identified late.
+                if k == 5004 and "pictureCategory" in entry:
+                    names = {entry["pictureCategory"]}
+                else:
+                    names = {t.get("c") for t in entry.get("marks", ())}
                 if len(names)==CARDS[k]["args"][1] and names.issubset(CATS):
                     keys.update(j for j in range(7001,7007)
                                 if CATS[CARDS[j]["args"][1]-1] in names)
@@ -307,6 +316,8 @@ class CompleteReveals:
         fresh = raw is not None and raw is not self.last
         if fresh:
             self.last = raw
+            if keys and identity is not None and identity.locked:
+                raw = identity.apply(raw)[0]
         for k in set(self.proved) | set(self.pending) | keys:
             group = self.group(k, tiles) if k in keys else ()
             if self.proved.get(k) != group:
@@ -356,7 +367,18 @@ def apply_reveals(reader, tiles, reveal):
     clean = reader.room and not reader.issue and not reader.grid_disputed and not any(
         audit.get(k) for k in ("verified_subset", "unstable_grid", "unverified_rare",
                               "deferred_marks", "picker_open", "disputed_rare"))
-    tracker.observe(reader.book.entries, tiles, audit.get("candidate_grid"), clean)
+    raw = getattr(reader, "reveal_grid", None)
+    if raw is None:
+        raw = audit.get("candidate_grid")
+    entries = reader.book.entries
+    epoch = getattr(reader, "epoch", None)
+    if (epoch and reader.clue == 5004 and (*epoch, 5004) in entries
+            and audit.get("picture_category") in CATS):
+        entry = entries[(*epoch, 5004)]
+        name = audit["picture_category"]
+        if entry.setdefault("pictureCategory", name) != name:
+            entry["pictureCategory"] = None
+    tracker.observe(entries, tiles, raw, clean, getattr(reader, "identity", None))
     if clean:
         # Whole-quality points alone cannot distinguish a missed point
         # from an absent grade. Require an independent total or full geometry.

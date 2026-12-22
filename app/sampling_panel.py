@@ -38,7 +38,11 @@ def grid_runtime_label(vision):
     if vision.get('runtime')=='cuda':
         label='GPU · '+(vision.get('device') or 'CUDA')
     elif vision.get('runtime')=='numpy-cpu':
-        label='CPU · CUDA 不可用' if vision.get('cudaError') else 'CPU'
+        why={'driver':'未检测到 CUDA 驱动','no_device':'未检测到 CUDA 设备',
+             'memory':'显存不足','driver_version':'CUDA 驱动不兼容',
+             'kernel':'显卡或驱动不支持当前内核','self_test':'GPU 自检未通过',
+             'runtime':'GPU 运行异常','forced_cpu':'已指定 CPU'}.get(vision.get('fallback'))
+        label='CPU · '+why if why else 'CPU · CUDA 不可用' if vision.get('cudaError') else 'CPU'
     else:return '待确认'
     if vision.get('error'):return label+' · 识别异常'
     return label+(' · 已识别' if vision.get('used') else ' · 待识别')

@@ -56,6 +56,20 @@ def test_policy():
 
 
 def test_weights():
+    import os
+    from unittest.mock import patch
+    from valuation.accelerator import driver_present
+
+    with TemporaryDirectory() as tmp, patch.dict(os.environ, SystemRoot=tmp):
+        system = Path(tmp) / "System32"
+        system.mkdir()
+        assert not driver_present()
+        (system / "nvcuda.dll").touch()
+        assert not driver_present()
+        (system / "nvml.dll").touch()
+        assert driver_present()
+    assert not available_gpu({"total": 3000, "usage": 50})
+
     info = dict(total=4000, used=500, usage=82)
     assert available_gpu(info) and not available_gpu(dict(info, usage=99))
     assert not available_gpu(dict(info, used=3900)) and not available_gpu({})

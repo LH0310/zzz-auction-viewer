@@ -1003,8 +1003,9 @@ class Stream:
     def loop(self):
         if self.adaptive and os.name=="nt" and os.getenv("AUCTION_GRID_RUNTIME","").lower()!="cpu" and os.getenv("AUCTION_WEIGHT_GPU","1")!="0":
             try:
-                from valuation.accelerator import Service
-                self.gpu=Service(self.ctx,self.workers)
+                from valuation.accelerator import Service, driver_present
+                if driver_present():
+                    self.gpu=Service(self.ctx,self.workers)
             except (OSError,RuntimeError,MemoryError,ValueError,ImportError):
                 self.gpu=None
         pool = ProcessPoolExecutor(

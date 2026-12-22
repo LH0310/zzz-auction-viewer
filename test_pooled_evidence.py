@@ -83,9 +83,10 @@ def test_valid_mass():
     from valuation.bank import Bank
 
     bank = Bank(np.zeros((24, 1), dtype=int))
-    plan = SimpleNamespace(
-        facts={}, likelihood=lambda bank, final: np.repeat([1.0, 0.0], 12)
-    )
+    from valuation.constraints import Plan
+
+    plan = Plan({})
+    plan.likelihood = lambda bank, final: np.repeat([1.0, 0.0], 12)
     weights = np.repeat([3.0, 11.0], 12)
     plain = bank.evaluate([], plan, weights)
     combined = bank.evaluate([], plan, weights, log_partition=log(0.5))
