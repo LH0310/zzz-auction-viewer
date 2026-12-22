@@ -79,6 +79,11 @@ def verify(read, names, repo=None, ref="main"):
             or b"archive.check_storage(" not in read("app/desktop.py")
             or b"archiveWarning" not in read("app/hud.py")):
         raise ValueError("Missing purchase, gift, transition or recording integration")
+    if (b"cards.stacked_gifts(" not in read("app/reader.py")
+            or b"self.book.complete_pictures(" not in read("app/reader.py")
+            or b"outline_pending" not in read("app/clue_feedback.py")
+            or b"def active_purchase(" not in read("app/receipts.py")):
+        raise ValueError("Missing stacked gifts or receipt attribution")
     if b"desktop_stream(NATIVE)" not in read("app/desktop.py"):
         raise ValueError("Missing shared desktop stream entry")
     if (b"recovered=dark_centres(" not in read("app/manifest.py")

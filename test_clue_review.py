@@ -105,7 +105,59 @@ def test_wrapped_acquired():
     assert attempt("00。") is None
 
 
+def test_receipt_attribution():
+    from reader import Reader
+    from clue_feedback import Feedback
+    from receipts import Receipts
+    from game_rules import CATS
+    with patch('reader.RapidOCR'):
+        r = Reader()
+    r.phase = 'buy'
+    r.epoch = ('buy',1)
+    first=dict(id=2603, given=True, source="buy")
+    second=dict(id=2702, given=True, source="buy")
+    r.book.entries['buy',1,2603]=first
+    assert r.book.active_purchase([second,first])==[second]
+    r.book.entries['buy',1,2702]=second
+    assert r.book.active_purchase([first,second])==[second]
+    r.phase='pub'
+    r.epoch=('pub',3)
+    r.clue=2301
+    skill=[dict(x=i,y=0,w=1,h=1,q="A",c=CATS[0]) for i in range(4)]
+    public=dict(x=7,y=4,q="A",w=1,h=1)
+    assert r.reveal_info(skill+[public])['reveal']['items']==[public]
+    assert not r.reveal_info(skill)['reveal']['items']
+    r.clue=2004
+    prior=[dict(t,itemId=i) for i,t in enumerate(skill)]
+    entry=dict(pictureMarks=skill[2:])
+    Receipts.complete_pictures(entry,dict(items=skill),4)
+    assert len(entry['pictureMarks'])==2
+    Receipts.complete_pictures(entry,dict(items=prior),4)
+    assert len(entry['pictureMarks'])==4
+    r.clue=2402
+    r.phase_base=prior
+    fresh=[dict(t,x=t['x']+5) for t in skill[:2]]
+    assert r.reveal_info(prior+fresh)['reveal']['items']==fresh
+    r.book=Receipts()
+    r.book.entries['buy',2,7003]=dict(id=7003)
+    r.room=True
+    r.phase="buy"
+    r.lastRound=2
+    r.clue=7003
+    r.audit=dict(round=2,outline_pending=7003)
+    r.p=dict(q=[1,2,3,4])
+    r.box=dict(q=[2,3,4,5])
+    feed=Feedback()
+    view=dict(mode="read",q=r.box['q'])
+    feed.observe(r,view,str)
+    assert view["clueUpdate"]["status"]=="待核格盘"
+    del r.audit["outline_pending"]
+    feed.observe(r,view,str)
+    assert view["clueUpdate"]["status"]=="未读到对应轮廓"
+
+
 if __name__ == "__main__":
+    test_receipt_attribution()
     test_wrapped_acquired()
     test_live_menu()
     test_leader()

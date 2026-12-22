@@ -148,7 +148,7 @@ class Feedback:
             if visual:
                 reveal = view.get("reveal") or {}
                 if (
-                    trusted
+                    priced
                     and reveal.get("id") == k
                     and phase == reader.phase
                     and r == rd
@@ -156,10 +156,10 @@ class Feedback:
                 ):
                     self.visual[key] = [dict(t) for t in reveal["items"]]
                 items = e.get("marks") or self.visual.get(key, [])
-                if trusted:
+                if priced:
                     matches = [tile_label(t) for t in items if present(t, reader.tiles)]
                 pictures = e.get("pictureMarks")
-                if pictures and trusted:
+                if pictures and priced:
                     items = [t for t in reader.tiles if any(
                         all(t.get(f)==m[f] for f in ("x","y","w","h","q")) for m in pictures)]
                     matches = [tile_label(t) for t in items]
@@ -175,6 +175,9 @@ class Feedback:
                 if (priced and not shown and card["f"] in (3, 7)
                         and not reader.audit.get("picker_open") and not reader.audit.get("value_conflict")):
                     absent = missing_outline(card, reader.tiles, reader.facts, closed)
+                    if (absent and reader.audit.get("outline_pending")==k
+                            and absent[0]=="未读到对应轮廓"):
+                        absent=("待核格盘", "正在确认轮廓")
                     if absent:
                         status, detail = absent
                         if (phase, r, k) == (reader.phase, rd, reader.clue) and view.get("mode") == "read":
@@ -183,7 +186,7 @@ class Feedback:
                     detail = outline_detail({"marks": matches})
                     status = "部分计入" if applied else "未确认新增"
                     pending = applied
-                elif pictures and trusted:
+                elif pictures and priced and ART:
                     from item_fingerprint import NAMES
                     named = sum("itemId" in t for t in items)
                     matches = [tile_label(t) + (" "+NAMES[t["itemId"]] if "itemId" in t else "")
@@ -200,7 +203,7 @@ class Feedback:
                 if trusted and applied and k in p.get("meanProof", {}):
                     n, total = p["meanProof"][k]
                     matches = [f"按图鉴核对 · 可行样本均为 {n} 件，合计 {total:,} 币"]
-            if not trusted and not absent:
+            if not trusted and not (visual and priced) and not absent:
                 if old:
                     continue
                 status, applied = "待核对", False
@@ -219,7 +222,7 @@ class Feedback:
                 "partial": pending,
                 "matches": matches,
             }
-            if applied:
+            if applied and trusted:
                 row.update(change(self.baselines[key], q))
             self.rows[key] = row
             updates.append(key)

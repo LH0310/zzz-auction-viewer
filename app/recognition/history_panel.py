@@ -11,7 +11,7 @@ from game_rules import CARDS, CATS, ITEMS
 from .legacy import match, norm
 from .clue_amount import value
 
-SOURCES = {"公共线索": "pub", "竞拍线索": "lot", "个人线索": "buy"}
+SOURCES = {"公共线索": "pub", "竞拍线索": "lot", "个人线索": "buy", "抢拍线索": "gift"}
 PRICES = {item[-1] for item in ITEMS}
 
 
@@ -321,6 +321,31 @@ class History:
             if src == "skill":
                 if reader.hero == 5:
                     self.skills.add(k)
+                continue
+            if src == "gift":
+                # The local seat is 1. Do not infer ownership from the
+                # character, the history title or the opponent's portrait.
+                rd = reader.lastRound
+                seat = reader.initiator
+                locked = reader.gift_locked
+                private = any(v[0] == rd for v in locked.values())
+                if (rd not in (2,3,4) or seat not in (None,1)
+                        or reader.rush_confirmed or not (private or seat==1)):
+                    continue
+                if amount is None or not reader.accept_amount(k,amount):
+                    continue
+                if k in reader.facts and reader.facts[k]!=amount:
+                    audit["conflicts"].append(k)
+                    continue
+                if k not in locked and len(locked)>=(3 if reader.hero==11 else 1):
+                    continue
+                if k not in reader.facts:
+                    reader.facts[k]=amount
+                    reader.received[k]=(src,rd)
+                    audit["recovered"].append(k)
+                reader.book.confirm((src,rd),k,amount)
+                locked[k]=(rd,k,amount)
+                self.confirmed.add((src,k,amount))
                 continue
             if amount is not None:
                 if k in reader.facts and reader.facts[k] != amount:

@@ -394,7 +394,8 @@ class Layouts:
                     first=max(pivots,key=lambda s:s.number)
                     others=[s for s in pivots if s!=first] if pricing.crossed else []
                     paths,weights=conditioned(self,first,latent,
-                        reserved,need,free,minimum+delta,None if total is None else total+delta,n,seed,proposal,others,{g:v for g,v in grade_area.items() if g not in closed})
+                        reserved,need,free,minimum+delta,None if total is None else total+delta,n,seed,proposal,others,{g:v for g,v in grade_area.items() if g not in closed},
+                        empty_sizes={s.number for s in pricing.scopes if s.axis==5 and s.mean==0})
                 except Budget:
                     pass
                 else:

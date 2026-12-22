@@ -388,6 +388,13 @@ def bid_hist(reader, info, post):
             info["positionGuard"] = dict(targetMean=target, baseMean=hist["mean"],
                                          p10=low, p90=high, reason="upper-tail")
             return hist
+        # Only bound an upward extrapolation. Do not lower a naturally
+        # heavy-tailed raw mean, or a floor established by direct evidence.
+        requested = target
+        if model.room == WEALTHY.name and target > max(high, hist["mean"], floor):
+            target = max(high, hist["mean"], int(floor))
+            info["positionGuard"] = dict(targetMean=requested, baseMean=hist["mean"],
+                                         p10=low, p90=high, reason="upper-quantile")
         # Captures repeatedly reuse the same immutable snapshot until the
         # next batch. Never reapply the correction to a previous decision.
         cache = getattr(reader, "_position_cache", None)
@@ -412,7 +419,7 @@ def bid_hist(reader, info, post):
         adjustedMean=mean,
         delta=mean - hist["mean"],
         n=model.n,
-        targetMean=target,
-        supportLimited=mean != target,
+        targetMean=requested,
+        supportLimited=mean != requested,
     )
     return decision

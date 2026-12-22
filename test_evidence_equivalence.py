@@ -224,7 +224,50 @@ def test_sparse_mean_stream():
         assert routes.selected == other
 
 
+def test_replicated_solver_preference():
+    from box_stream import Routes, signature
+    initial = signature(dict(solver="importance/mass-smc", ordered=True, empirical=True))
+    alternate = ("E/conditional/mass-smc", *initial[1:])
+    routes = Routes(initial, WEALTHY.name, None)
+    def add(key):
+        part = (key, np.ones(120), np.full(120, 1/120), 1/120, 1/10,
+                np.zeros((5,120), dtype=np.uint8), {"logEvidence": 0.0})
+        assert routes.add(part, {}, 896)
+    for _ in range(15):
+        add(alternate)
+    for _ in range(5):
+        add(initial)
+    assert routes.selected == alternate
+    for _ in range(11):
+        add(initial)
+    assert routes.selected == initial and routes.switches == 1
+
+
+def test_zero_area_pivot():
+    # Open board with grade points, zero four-cell mean, positive six-cell
+    # mean, and a category total implying two pieces. No settlement inputs.
+    tiles = [dict(x=x,y=y,q=q,**({"c":c} if c else {})) for x,y,q,c in
+             [(0,5,"S","日用服饰"),(10,6,"S",None),(1,7,"B",None),(4,7,"C",None),
+              (0,1,"A","珠宝饰品"),(5,1,"A","工业物资"),(4,6,"A","珠宝饰品")]]
+    tiles += [dict(x=5,y=0,q="C",w=2,h=1,c="工业物资"),dict(x=9,y=0,q="S",w=2,h=1,c="珠宝饰品"),
+              dict(x=7,y=4,q="A",w=1,h=1),dict(x=0,y=6,q="C",w=1,h=1,c="工业物资"),
+              dict(x=7,y=6,q="A",w=2,h=1,c="珠宝饰品")]
+    facts = {8203:2,8204:14,8518:0,8519:96678.57,8401:1100000,8105:2,8512:154000,8308:308000}
+    ev = Evidence.capture("", tiles, facts, (0,0.), confirmed=False)
+    p = ev.estimate(Bank(room=WEALTHY.name), [], None, 896, seed=3000001, recover=False)
+    assert supported(p)
+    bank, live = p["source"], p["w"]>0
+    assert not np.any(bank.a[live]==4)
+    for k,v in facts.items():
+        if k == 8401:
+            assert np.all(np.any((bank.q==bank.q.max(1)[:,None])[live] & (bank.v[live]==v),axis=1))
+        else:
+            assert np.all(abs(bank.signal(k)[live]-v)<.00501)
+
+
 if __name__ == "__main__":
+    test_zero_area_pivot()
+    test_replicated_solver_preference()
     test_sparse_mean_stream()
     test_frozen_group_route()
     test_category_equivalence()

@@ -130,7 +130,32 @@ def test_late_artwork():
         assert paired_pose(None,t,j,scores) is None
 
 
+def test_tiny_pair_agreement():
+    from item_fingerprint import detailed_icon
+
+    j = next(i for i,(grade,_,w,h,_) in enumerate(ITEMS) if (grade,w,h)==("A",1,2))
+    other = (j+1) % len(ITEMS)
+    tile = dict(x=5, y=3, q="A", w=1, h=2)
+    grid = np.random.default_rng(175).integers(0,256,(300,360,3),np.uint8)
+    a = np.zeros((2,len(ITEMS)))
+    b = a.copy()
+    a[0,j],b[0,j] = .91,.85
+    a[1,other],b[1,other] = .78,.72
+    atlas = np.eye(len(ITEMS))
+    with patch("item_fingerprint.atlas",return_value=atlas), patch("manifest.refs",return_value=atlas), \
+         patch("item_fingerprint.embedding",return_value=a), patch("manifest.feature",return_value=b):
+        assert detailed_icon(grid,tile)[0]==j
+        assert not detailed_icon(grid,dict(tile,q="B"))
+        assert not detailed_icon(grid,dict(tile,c="wrong"))
+        b[:] = b[::-1].copy()
+        assert not detailed_icon(grid,tile)
+        b[:] = b[::-1].copy()
+        b[1,other] = .75
+        assert not detailed_icon(grid,tile)
+
+
 if __name__=="__main__":
+    test_tiny_pair_agreement()
     test_late_artwork()
     test_missing_card_name()
     test_receipts()

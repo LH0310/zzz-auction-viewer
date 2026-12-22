@@ -629,6 +629,7 @@ def propose(
     proposal,
     others=(),
     grade_area=None,
+    *, empty_sizes=(),
 ):
     """Return (paths, weights) with the displayed size likelihood paid once."""
     # A category point occupies some cell of one item; its length and
@@ -681,6 +682,14 @@ def propose(
         sum(p * opt[3] / scale for p, opt, scale in zip(pi, d, norm) if opt)
         for d in domains
     ]
+    # A zero mean for a size rules out every orientation of that size.
+    # Eliminate it before packing, including marker-specific domains. Keep
+    # the original catalogue normalizers and the final likelihood check.
+    if empty_sizes:
+        for j in range(len(mix)):
+            w, h = SHAPES[j % len(SHAPES)]
+            if w*h in empty_sizes:
+                mix[j] = 0.
     prefix = None
     # Only like-for-like size-mean proposals share a partition estimate.
     # Coupled pivot solvers have their own selection probabilities.

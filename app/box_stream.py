@@ -725,6 +725,17 @@ class Routes:
                 return (key[1], bool(key[2]), bool(key[3]),
                         key[-1], empirical, "/mass-" in str(key[0]))
             if rank(actual) > rank(old) and ready:
+                # Two equally calibrated solvers may differ only in which
+                # one won the first-frame race. Do not replace a stronger
+                # pool on that preference alone. True evidence upgrades
+                # (coverage, ordering or calibration) keep their own gates.
+                if (actual[1:] == old[1:] and str(actual[0]).startswith("E/")
+                        and str(old[0]).startswith("E/")
+                        and ("/mass-" in str(actual[0])) == ("/mass-" in str(old[0]))):
+                    previous = self.pools[old]
+                    if (np.any(pool.effective() < previous.effective())
+                            or pool.mass**2 / pool.mass2 < previous.mass**2 / previous.mass2):
+                        return True
                 self.selected=actual
                 self.switches+=1
         return True

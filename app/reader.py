@@ -337,9 +337,15 @@ class Reader:
             votes=self.category_votes
             if (*self.epoch,self.clue) in self.book.entries and len(votes.locked)<votes.expected:
                 self.recheck=(self.epoch,self.clue,votes,now+3.0)
-        self.epoch=epoch;self.phase_base=list(self.skill.confirmed if self.hero==2 else self.generic.confirmed)
+        self.epoch=epoch
+        # A previous picture's identified category may only exist in the
+        # identity layer, not on the geometry tracker's bare rectangles.
+        self.phase_base=self.identity.apply(self.skill.confirmed if self.hero==2 else self.generic.confirmed)[0]
         self.clue=None;self.category_votes=None;self.top_pending=None
-    for card in self.audit.get('offers',[]):
+    offers=self.audit.get('offers',[])
+    if self.hero==11 and epoch==('buy',1):
+        offers=self.book.active_purchase(offers)
+    for card in offers:
         k=card.get('id')
         if k==16005 and card.get('pending') and not self.grid_disputed and self.top_pending is None:
             # The point can appear while the auction receipt is still pending.
@@ -349,15 +355,21 @@ class Reader:
             # The skill may finish several seconds after the buy menu
             # opened. Compare the receipt with the board immediately
             # BEFORE this card, not the empty board at phase entry.
-            if not self.clue and self.phase in ('buy','lot') and not self.grid_disputed:
+            if self.clue!=k and self.phase in ('buy','lot') and not self.grid_disputed:
+                self.category_votes=None
                 before=self.skill.confirmed if self.hero==2 else self.generic.confirmed
                 if before:
                     self.phase_base=self.identity.apply(before)[0]
                     self.audit['before_reveal']=len(self.phase_base)
             if k==16005 and self.top_pending is not None:
                 self.phase_base=self.top_pending
+            if self.clue!=k:
+                self.outline_at=now
             self.clue=k
             if 2500<k<2700:break
+    if (self.phase=="buy" and self.clue and CARDS[self.clue]["f"] in (3,7)
+            and now-getattr(self,"outline_at",0)<1.5):
+        self.audit["outline_pending"]=self.clue
     if self.recheck and (now>self.recheck[3] or self.clue or self.phase=='bid'):
         self.recheck=None
     full_item=self.clue in (2601,2001,14002,15003,16001)
@@ -484,6 +496,10 @@ class Reader:
             marks=largest_targets(self.current)
     if ART and verified and self.room:
         full=receipt in self.book.entries and self.clue in CARDS and CARDS[self.clue]['args'][0]==4
+        # Awarded cards of any type can reveal two extra icons for this role.
+        if self.hero==6 and self.phase in ('lot','bid') and any(
+                ph=='lot' and rd==r for ph,rd,_ in self.book.entries):
+            full=True
         visible=displayed_pictures(self.current,self.identity,self.audit.get('offers',()),
                                    self.phase,full,self.audit)
         if visible:
@@ -554,6 +570,15 @@ class Reader:
             revealed=[t for t in revealed if t.get("w") and (locate(t),t.get("q")) in boxes]
         elif len(revealed)>picture_count(k):
             revealed=[]
+    if k and CARDS[k]["f"]==2 and len(revealed)>expected:
+        # Concurrent skill and public reveals may add different fields.
+        # Attribute only a unique exact set, never the first N objects.
+        exact=[]
+        for t in revealed:
+            prev=next((old for old in self.phase_base if tile_mask(old)&tile_mask(t)),{})
+            new={f for f in ("w","q","c") if t.get(f) and not prev.get(f)}
+            if new==set(fields):exact.append(t)
+        revealed=exact if len(exact)==expected else []
     data={'rare':rare} if rare else {}
     if k and fields:
         data['reveal']=dict(id=k,expected=expected,items=revealed)
@@ -959,8 +984,11 @@ class Reader:
         reveal=view.get('reveal')
         if reveal and self.phase in LABEL:
             entry=self.book.entries.get((self.phase,self.audit.get('round',self.lastRound),reveal['id']))
-            if entry is not None and view.get('q'):
+            if entry is not None and view.get('q') and not self.issue and not self.grid_disputed:
                 entry['count']=max(entry.get('count',0),len(reveal['items']))
+                # A picture can disclose the identity of a previously known
+                # rectangle. Add it only after the icon was actually matched.
+                self.book.complete_pictures(entry,reveal,picture_count(reveal['id']))
         view['receipts']=self.book.labels(txt,fact_value)+self.history.labels(self.book,txt,fact_value)
         if (self.received.get(8001) or ('',))[0]=='derived':
             view['receipts'].append('由最高品质线索推得上限  '+self.facts[8001]+' 级')
@@ -1520,21 +1548,24 @@ class Reader:
     elif phase in ('settle','bid'):self.transition_until=None
     if (phase in ("idle","buy","pub","lot") and self.started and self.room
         and self.lastRound in (2,3,4) and not self.final_seen and not self.collection.conflict
-        and (phase=="idle" or cards.gift_cyan(im)>=180)):
+        and (phase=="idle" or cards.gift_cyan(im)>=180 or
+             (self.hero==11 and any(cards.gift_cyan(im[y:])>=180 for y in cards.GIFT_OFFSETS)))):
         probe={"phase":phase}
         self.audit["giftProbe"]=probe
         answer=cards.rush_gift(im,self.ocr,probe)
         extras=()
-        if self.hero==11 and (answer or probe.get('status')=='unread_answer'):
-            # A verified private title belongs to every line. A wrapped or
-            # unreadable primary answer must not suppress the other two.
-            probe['expected']=3
-            if len(self.gift_locked)<3 and time.monotonic()>=self.next_extra_gift:
-                extras=cards.extra_gifts(im,self.ocr)
-                self.next_extra_gift=time.monotonic()+.25
+        if self.hero==11:
+            if len(self.gift_locked)<3:
+                extras=cards.stacked_gifts(im,self.ocr,probe)
+            if answer or extras or probe.get('status')=='unread_answer':
+                probe['expected']=3
+                if (not probe.get('slots') and len(self.gift_locked)<3
+                        and time.monotonic()>=self.next_extra_gift):
+                    extras=cards.extra_gifts(im,self.ocr)
+                    self.next_extra_gift=time.monotonic()+.25
                 if extras:probe['extraCandidates']=[k for k,_ in extras]
-            if not answer and extras:
-                answer,*extras=extras
+                if not answer and extras:
+                    answer,*extras=extras
         if answer:
             probe.update(status="candidate",card=answer[0])
             return self.read_gift(im,answer,extras)

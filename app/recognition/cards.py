@@ -390,8 +390,14 @@ def _category_mean(heads, im, read):
     if len({v.rstrip("。.") for v in high})!=1:
         return
     top = high[0].rstrip("。.")
-    for text,q in heads:
-        if q>=.8 and not top.startswith(clean(text).rstrip("。.")):
+    for i,(text,q) in enumerate(heads):
+        prefix = clean(text).rstrip("。.")
+        # The narrow crop can end halfway through the last digit, e.g.
+        # "20,53(". Only discard that clipped edge after two identical
+        # full readings. Every legible digit still has to agree.
+        if i and prefix.endswith("(") and len(top)>len(prefix)-1:
+            prefix = prefix[:-1]
+        if q>=.8 and not top.startswith(prefix):
             return
     tails = read(im, [(598,140,680,157),(599,141,688,158),
                       (599,140,659,157),(600,141,652,158)])
@@ -502,6 +508,36 @@ def rush_gift(im, read, audit=None):
                 return None
         answers.append((k, amount))
     return answers[0] if answers[0] == answers[1] else None
+
+# Private cards use the three auction slots. Verify the private header
+# independently on each before reading its answer, even when slot one fails.
+GIFT_OFFSETS = (96, 193)
+
+
+def stacked_gifts(im, read, probe):
+    results = []
+    rows = []
+    for offset in GIFT_OFFSETS:
+        card = im[offset:]
+        if gift_cyan(card) < 180:
+            continue
+
+        def shifted(image, boxes):
+            if image is not card:  # title contrast retry on a local crop
+                return read(image, boxes)
+            return read(im, [(x,y+offset,right,bottom+offset)
+                             for x,y,right,bottom in boxes])
+
+        audit = dict(offset=offset)
+        entry = rush_gift(card, shifted, audit)
+        if entry:
+            results.append(entry)
+            audit.update(status="candidate",card=entry[0])
+        rows.append(audit)
+    if rows:
+        probe["slots"] = rows
+    return results
+
 
 def extra_gifts(im, read):
     """Only after private ownership was established. Follow ink below
