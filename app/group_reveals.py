@@ -4,7 +4,7 @@ import cv2 as cv
 import numpy as np
 
 from game_rules import CARDS, GRADES
-from recognition.contours import ColourGap, Progressive, colours, geometry
+from recognition.contours import Progressive, geometry
 
 
 def group_presence(facts, axis, number):
@@ -48,22 +48,33 @@ def visible_grid(grid):
 
 def possible_grade(grid, grades, solid):
     """Weak colour can veto a zero vote, never establish an item or price."""
-    # Sample the same cell interiors as panels(), at half resolution.
-    hsv = cv.cvtColor(grid[::2, ::2], cv.COLOR_BGR2HSV)
-    cells = hsv.reshape(10, 15, 12, 15, 3).transpose(0, 2, 1, 3, 4)
-    # Reuse the normal hue and coverage checks on a private HSV buffer.
-    # Boost only plausible coloured pixels, leaving the actual scan untouched.
-    faint = (cells[..., 1] >= 40) & (cells[..., 2] >= 12)
-    cells[..., 1:][faint] = 255
+    # Average neighbouring pixels before testing colour. Near-black gaps
+    # and neutral board texture can have high HSV saturation from noise.
+    small = cv.resize(grid, (180, 150), interpolation=cv.INTER_AREA)
+    hsv = cv.cvtColor(small, cv.COLOR_BGR2HSV)
+    hue, sat, val = cv.split(hsv)
+    # Absolute channel spread of at least six levels, including faded
+    # but bright panels. Avoid an 8-bit product overflow.
+    coloured = (val >= 12) & (sat.astype(np.uint16) * val >= 6 * 255)
     for t in solid:
         # Artwork on known items cannot be a separate hidden footprint.
-        x, y = t["x"], t["y"]
-        cells[y:y+t["h"], x:x+t["w"]] = 0
-    try:
-        masks = colours(cells[:, :, 2:13, 2:13], grades)
-    except ColourGap:
-        return True
-    return any(mask.any() for mask in masks.values())
+        x, y = t["x"] * 15, t["y"] * 15
+        coloured[y:y + t["h"] * 15, x:x + t["w"] * 15] = False
+    # Hue windows match recognition.contours.colours. Require coherent
+    # colour within a cell, including narrow remnants of an occluded edge.
+    for grade, lo, hi in (("C", 57, 88), ("B", 95, 120), ("A", 126, 151)):
+        if grade not in grades:
+            continue
+        mask = coloured & (hue >= lo) & (hue <= hi)
+        cells = mask.reshape(10, 15, 12, 15).transpose(0, 2, 1, 3)[:, :, 1:14, 1:14]
+        if (cells.mean((2, 3)) > .19).any():
+            return True
+        # Chroma bleeding from adjacent JPEG blocks can leave a single
+        # dark line. A narrow edge needs contrast with the board itself.
+        edges = cells & (val.reshape(10, 15, 12, 15).transpose(0, 2, 1, 3)[:, :, 1:14, 1:14] >= 36)
+        if (edges.sum(2) >= 9).any() or (edges.sum(3) >= 9).any():
+            return True
+    return False
 
 
 class ProgressiveGrades(Progressive):

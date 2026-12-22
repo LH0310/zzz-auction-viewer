@@ -315,3 +315,15 @@ def test_faint_grade_breaks_votes_but_respects_independent_zero():
     scan(r, dim_board(70), 1, 0.)
     assert r.skill.closed == "C" and not r.current
     assert r.facts == {8301: 0}
+
+
+def test_desaturated_panels_and_partial_edges_interrupt_empty_votes():
+    for rd, hue in enumerate((70, 108, 138), 1):
+        partial = dim_board(hue, 91, 126)
+        partial[107:133, 124:146] = 22
+        for im in (dim_board(hue, 85, 24), partial):
+            r = reader()
+            settle(r, im, rd)
+            assert not r.skill.empty_vote
+            grade = "CBA"[rd - 1]
+            assert grade not in r.skill.closed or any(t.get("q") == grade for t in r.current)
