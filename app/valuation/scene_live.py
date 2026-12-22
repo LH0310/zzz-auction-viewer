@@ -101,7 +101,10 @@ def capture_live(reader, closed, tiles, covered):
     audit = reader.audit
     bias = calibration_bias(reader.phase, reader.lastRound, reader.hero, closed,
                             reader.grid_disputed, audit, reader.bias)
-    confirmed = bool(reader.skill.confirmed) and confirmed_grid(
+    # The fast partition solver needs actual footprints for each closed
+    # grade. Keep proven zeros in closed for the general placement sampler.
+    empty_grades = set(closed).difference(t.get("q") for t in tiles)
+    confirmed = not empty_grades and bool(reader.skill.confirmed) and confirmed_grid(
         closed, tiles, reader.grid_disputed, audit
     )
     if covered:

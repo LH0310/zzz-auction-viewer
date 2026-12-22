@@ -43,6 +43,7 @@
 !/app/game_rules.py
 !/app/grid_archive.py
 !/app/grid_geometry.py
+!/app/group_reveals.py
 !/app/hud.py
 !/app/index.html
 !/app/infer.py
@@ -170,6 +171,7 @@ runtime/
 !/trained/regions.npz
 !/trained/position_pressure.npz
 !/test_complete_reveals.py
+!/test_empty_reveals.py
 !/test_rush_resume.py
 !/test_catalogue_position.py
 !/test_candidate_tilt.py

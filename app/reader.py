@@ -23,7 +23,7 @@ from recognition.legacy import norm,ocr,mark,RapidOCR,board,faces
 from recognition.grid import GridScan
 from recognition.state import BoardState
 from contour_v2 import decoder as grid_decoder
-from recognition.contours import Progressive
+from group_reveals import ProgressiveGrades
 from recognition.overlays import Frames,opening_badge,picker_open
 from recognition.evidence import StableObjects,mask as tile_mask
 from extract import RC,tag,ref
@@ -142,7 +142,7 @@ class Reader:
     self.duplicates=set()
     self.failed_evidence=None;self.key=None;self.last_ref=None;self.ref=None;self.current=[];self.issue=None
     self.grid_disputed=False
-    self.skill=Progressive();self.guard=self.board_state.guard
+    self.skill=ProgressiveGrades();self.guard=self.board_state.guard
     self.lastkey=None;self.n=0
     self.lastBoard=None
     self.p=None;self.tiles=[]
@@ -205,7 +205,7 @@ class Reader:
         self.generic=StableObjects();self.clue=None;self.epoch=None
         self.recheck=None;self.category_votes=None;self.failed_evidence=None;self.key=None;self.refiner.reset()
         self.frames=Frames();self.board_state=BoardState()
-        self.grid_disputed=False;self.role=role;self.hero=None;self.lastkey=None;self.lastBoard=None;self.skill=Progressive();self.guard=self.board_state.guard;self.p=None
+        self.grid_disputed=False;self.role=role;self.hero=None;self.lastkey=None;self.lastBoard=None;self.skill=ProgressiveGrades();self.guard=self.board_state.guard;self.p=None
     self.manual=int(reach)/100 if reach in ('50','80','95') else None
     self.sync_reach()
  def sync_reach(self):
@@ -326,6 +326,10 @@ class Reader:
         self.hero=role
     self.issue=None
     epoch=(self.phase,r)
+    if self.hero==2:
+        eligible=(self.room and r and self.phase in ('buy','pub','lot','gift','bid')
+                  and not self.grid_disputed and not self.audit.get('value_conflict'))
+        self.skill.begin_frame(epoch,now,im[105:405,118:478] if eligible else None)
     if self.epoch!=epoch:
         # A late result may still be painted on the next menu.
         # Carry only a pending category verification, never a new clue.
@@ -427,6 +431,8 @@ class Reader:
     if self.board_state.occlusion(grid,pulse_key,now,revealed=pulse and self.p is not None,
                                   reliable=reliable,audit=self.audit):
         return
+    if self.hero==2 and self.board_state.stickers.covered:
+        self.skill.frame=None
     scan=GridScan(phase=self.phase,hero=self.hero,previous_round=self.lastRound,
         room=self.room,clue=self.clue,epoch=self.epoch,ref=self.ref,facts=self.facts,
         receipts=tuple(self.book.entries),read_board=self.read_board,identity=self.identity,
@@ -726,6 +732,11 @@ class Reader:
                 try:
                     self.p=evidence.estimate(self.bank,self.room_values,self.opponents,
                             recover=self.phase=="bid" or self.opponents is None)
+                    # A first pass with zero-footprint grades can miss all
+                    # compatible layouts. Retry once before caching a failure.
+                    if (not self.stream and not evidence.facts and not supported(self.p)
+                            and set(closed).difference(t.get("q") for t in tiles)):
+                        self.p=evidence.estimate(self.bank,self.room_values,self.opponents,samples=896)
                 except SearchExhausted as error:
                     self.failed_evidence=key
                     self.issue=str(error)

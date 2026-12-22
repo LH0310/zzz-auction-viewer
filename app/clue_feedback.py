@@ -1,6 +1,7 @@
 """Describe only accepted evidence and the posterior actually displayed."""
 
-from game_rules import CARDS, txt, reveal_fields
+from game_rules import CARDS, CATS, GRADES, txt, reveal_fields
+from group_reveals import group_presence
 from profile_mode import ART
 from receipts import LABEL
 from valuation.service import represented
@@ -9,6 +10,22 @@ from valuation.service import represented
 def outline_detail(entry):
     count = len(entry.get("pictureMarks") or entry.get("marks") or ())
     return (f"新增轮廓 {count} 件" if count else "未确认新增轮廓") + " · 默认版不按图标锁价"
+
+
+def missing_outline(card, tiles, facts, closed):
+    """Whole-grade and whole-category cards never prove zero by absence alone."""
+    number = card["args"][1]
+    if card["f"] == 3:
+        axis, field, target = 2, "q", GRADES[number - 1]
+    else:
+        axis, field, target = 3, "c", CATS[number - 1]
+    if any(t.get(field) == target for t in tiles):
+        return None
+    present = group_presence(facts, axis, number)
+    if present is False or (present is None and field == "q" and target in closed):
+        label = target + " 级" if field == "q" else target
+        return "已知信息", f"{label} 0 件"
+    return "未读到对应轮廓", "按已有线索估值"
 
 
 def money(n):
@@ -87,14 +104,17 @@ class Feedback:
             return
         p = reader.p or {}
         q = view.get("q")
-        trusted = bool(
+        clean = bool(
             q
-            and p.get("q") == q
             and not reader.issue
             and not view.get("subsetNote")
             and not reader.audit.get("unstable_grid")
             and not reader.grid_disputed
         )
+        trusted = clean and p.get("q") == q
+        # A pooled price can differ from the first pass. Describing a missing
+        # outline needs a current board, but never attributes a price change.
+        priced = clean and (trusted or (reader.box or {}).get("q") == q)
         rd = reader.audit.get("round") or reader.lastRound
         closed = view.get("closed", "")
         updates = []
@@ -124,6 +144,7 @@ class Feedback:
             detail = ""
             pending = False
             matches = []
+            absent = None
             if visual:
                 reveal = view.get("reveal") or {}
                 if (
@@ -151,6 +172,13 @@ class Feedback:
                 applied = bool(count)
                 pending = bool(applied and target and count < target)
                 status = "部分计入" if pending else "已计入" if applied else "待核格盘"
+                if (priced and not shown and card["f"] in (3, 7)
+                        and not reader.audit.get("picker_open") and not reader.audit.get("value_conflict")):
+                    absent = missing_outline(card, reader.tiles, reader.facts, closed)
+                    if absent:
+                        status, detail = absent
+                        if (phase, r, k) == (reader.phase, rd, reader.clue) and view.get("mode") == "read":
+                            view["reason"] = status + " · " + detail
                 if trusted and not ART and "p" in reveal_fields(k):
                     detail = outline_detail({"marks": matches})
                     status = "部分计入" if applied else "未确认新增"
@@ -172,7 +200,7 @@ class Feedback:
                 if trusted and applied and k in p.get("meanProof", {}):
                     n, total = p["meanProof"][k]
                     matches = [f"按图鉴核对 · 可行样本均为 {n} 件，合计 {total:,} 币"]
-            if not trusted:
+            if not trusted and not absent:
                 if old:
                     continue
                 status, applied = "待核对", False

@@ -74,7 +74,7 @@
   "app/valuation/quality.py": "e9811c38e44e6d460b7acdb1b9debc2b46e39ef6cea682631410c0c377628267",
   "app/valuation/rare_cover.py": "14e6196778465c8a1104f4115982737f786761104de628328a0b6e34fe433fa6",
   "app/valuation/sampling.py": "4e82d5e9114378a74e79029e5303d9ded758e75d2f1f00c934e7a458a6cb87e6",
-  "app/valuation/scene_live.py": "d955cb59fff76cb8e301cf5c5bc5a1583ece1ec44d9fdce65b38ae4cd8174d97",
+  "app/valuation/scene_live.py": "9d4049404fe9afc5a6dbc0912655ad79f7c091d60774599ff542f7f344e16ba0",
   "app/valuation/scene_tail.py": "7e43c92e5de42ad6212d4c600e3f546629ad3c0c7c520477d7de4d1cfa6777ab",
   "app/valuation/service.py": "3fb0e2fca0c2c6f8f0f0107102f91cc886d675878143be972caa0cb6261f7890",
   "app/valuation/spatial.py": "b8e987ca2037710d0ac86d87b426a228a5136c6055c9f59fefc8e9fe9bd3b84a",
