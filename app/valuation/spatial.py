@@ -310,7 +310,17 @@ class Layouts:
         for g,total in grade_area.items():
             j=GRADES.index(g)
             if g in closed:continue  # the final signal check handles contradictory closed clues
-            candidates=self.area_counts(g,total-fixed_area[g],120-occ,fixed_count[g])
+            # A visible ungraded rectangle can itself be part of this
+            # grade's remaining area. Only the upper bound changes here;
+            # actual placement and exact area checks are still mandatory.
+            remaining = total - fixed_area[g]
+            capacity = W * H - occ
+            if remaining > capacity:
+                capacity += sum(
+                    w * h for q, c, _, _, (w, h) in fixed
+                    if not q and self.pool(g, c, (w, h))
+                )
+            candidates = self.area_counts(g, remaining, capacity, fixed_count[g])
             feasible[g]=[k for k in candidates if k>=lower[j] and exact.get(g,k)==k]
             if not feasible[g]:raise ValueError('占格与已知件数或轮廓冲突')
             lower[j]=min(feasible[g])

@@ -22,6 +22,21 @@ def stage(im, matchers, receipt_titles):
     return "idle"
 
 
+def sale_banner(im):
+    """0 live, 1 possible fade, 2 sold. The HUD stays visible behind the strip."""
+    # Two frame-wide edges move outwards as the winning player slides in.
+    # Sample every fourth column so live bidding pays very little for the guard.
+    def seam(start, stop):
+        g = im[start:stop+2, ::4, 1].astype(np.int16)
+        return np.max(np.mean(np.abs(g[2:] - g[:-2]) > 20, axis=1)) > .73
+    if not seam(158, 184) or not seam(280, 308):
+        return 0
+    # Gold 拍品成交 title above the full-width banner. Other full-width
+    # transitions and early frames without the title must never latch.
+    b, g, r = np.moveaxis(im[132:162, 378:467].astype(np.int16), 2, 0)
+    return 2 if np.count_nonzero((r > 155) & (r-b > 78) & (g-b > 30)) > 350 else 1
+
+
 def warm_ocr(engine):
     # The analyzer owns the session. Initialize common recognition widths
     # before accepting live frames, without seeding a single OCR cache entry.

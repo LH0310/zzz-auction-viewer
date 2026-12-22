@@ -286,7 +286,40 @@ def test_fixed_outlines():
     assert not r.disclosures.fixed_proof and not r.history.outlines
 
 
+def test_largest_skill():
+    from recognition.pictures import displayed_pictures
+    from item_fingerprint import Identity
+    tile = dict(x=8, y=4, w=3, h=4, q="S")
+    small = dict(x=2, y=1, w=1, h=2, q="S")
+    identity = Identity()
+    identity.boxes = [tile, small]
+    args = ([tile, small], identity, [], "pub", False, {})
+    assert not displayed_pictures(*args)
+    assert displayed_pictures(*args, largest_skill=True) == [tile]
+    identity.boxes = [small]
+    assert not displayed_pictures(*args, largest_skill=True)
+
+    body = "格最多藏品的价值为1,200,000。"
+    row = ("随机1件占"+body, .90)
+    entry = history_panel.parse(row, (body,.90))
+    assert entry == ("largest_price",8402,1200000)
+    assert not history_panel.parse(row, (body.replace("200","600"),.90))
+    r = Reader()
+    r.hero = 6
+    for _ in range(2):
+        r.history.observe(r,[entry])
+    assert not r.facts
+    r.hero = 4
+    r.history.observe(r,[entry])
+    assert not r.facts
+    assert r.history.observe(r,[entry])["recovered"] == [8402]
+    assert r.facts == {8402:1200000}
+    assert not r.book.entries
+    assert not r.history.observe(r,[entry])["recovered"]
+
+
 if __name__=="__main__":
+    test_largest_skill()
     test_fixed_outlines()
     test_ellen()
     test_history_priority()

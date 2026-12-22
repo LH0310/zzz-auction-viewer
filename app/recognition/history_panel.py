@@ -63,6 +63,11 @@ def identify(text):
 def agent_row(text):
     # Agent portrait rows lack the source prefix. Require the full category
     # name and an exact answer, then independently check the suffix crop.
+    price = re.fullmatch(r"随机1件占格最多藏品的价值为([1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*)[。.]?", text)
+    if price:
+        amount = int(price[1].replace(",", ""))
+        if amount in PRICES:
+            return ("largest_price", 8402, amount)
     for cat in CATS:
         prefix = cat+"类藏品的总数量为"
         if text.startswith(prefix):
@@ -164,7 +169,7 @@ def scan(im, read, *, newest=False):
             if entry:
                 line = re.sub(r"\s","",full[0])
                 source = SOURCES.get(line[:4])
-                if entry[0] in ("count","outline","graded","listed"):
+                if entry[0] in ("count","outline","graded","listed","largest_price"):
                     prior_agent = agent_row(line)
                     if full[1] >= .79 and prior_agent and prior_agent != entry:
                         entry = None
@@ -291,7 +296,8 @@ class History:
     def observe(self, reader, entries):
         # Two crops per line, then agreement in two consecutive frames.
         # Never invent a round, opponent, item, fee, or award from list order.
-        counts = Counter(k for src, k, amount in set(entries) if amount is not None)
+        entries = {x for x in entries if x[0] != "largest_price" or reader.hero == 4}
+        counts = Counter(k for src, k, amount in entries if amount is not None)
         current = {x for x in entries if x[2] is None or counts[x[1]] == 1}
         stable = current & self.previous
         self.previous = current
@@ -373,5 +379,5 @@ class History:
         skills = [f"技能 · {c} {n} 件" for c,n in sorted(self.counts.items())]
         skills.extend("技能 · "+c+"轮廓" for c in sorted(self.outlines))
         skills.extend("技能 · "+c+"品质与品类" for c in sorted(self.graded))
-        return skills + ["记录 · "+name(k)+(" "+format_value(k,v) if v is not None else "")
+        return skills + [("技能 · " if p == "largest_price" else "记录 · ")+name(k)+(" "+format_value(k,v) if v is not None else "")
                 for p,k,v in sorted(self.confirmed) if (p,k) not in acquired]

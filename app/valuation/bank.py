@@ -12,10 +12,15 @@ from grid_geometry import free_mask, FULL
 from .posterior import apply_scan_evidence, clean_tail, gap_estimate, order_weight, quantiles
 
 
-def matches_top_cell(bank, at, cell, category):
-    """A point may be anywhere inside the highest-priced rectangle, including ties."""
-    row, col = np.nonzero((bank.v == bank.v.max(axis=1, keepdims=True))
-                          & (bank.c == CATS.index(category) + 1) & (bank.v > 0))
+def matches_top_cell(bank, at, cell, category, axes="v"):
+    """One owner must satisfy every marked maximum. Tied maxima are valid."""
+    eligible = bank.v > 0
+    if category:
+        eligible &= bank.c == CATS.index(category) + 1
+    for axis in axes:
+        values = {"q": bank.q, "a": bank.a, "v": bank.v}[axis]
+        eligible &= values == values.max(axis=1, keepdims=True)
+    row, col = np.nonzero(eligible)
     start = at[row, col].astype(int)
     wh = np.array([item[2:4] for item in ITEMS])[bank.ids[row, col]]
     dx = cell % 12 - start % 12

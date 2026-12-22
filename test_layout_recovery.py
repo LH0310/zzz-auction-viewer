@@ -153,6 +153,61 @@ def stream():
         assert solve.call_count == 1
 
 
+def ungraded_area():
+    # 96 cells have outlines, but 16 of those have no grade yet. S needs
+    # 30 more cells beyond its known 17, despite only 24 empty cells.
+    outlines = [
+        (0, 0, 2, 3, "A"),
+        (2, 0, 2, 2, "A"),
+        (4, 0, 1, 2, "战术装备"),
+        (5, 0, 1, 2, "A"),
+        (6, 0, 3, 2, "A"),
+        (9, 0, 1, 1, "C"),
+        (10, 0, 2, 1, "B"),
+        (9, 1, 3, 3, "B"),
+        (2, 2, 3, 3, "A"),
+        (0, 3, 1, 2, "B"),
+        (1, 3, 1, 1, "B"),
+        (1, 4, 1, 2, "C"),
+        (9, 4, 3, 3, "S"),
+        (2, 5, 1, 2, "B"),
+        (3, 5, 1, 1, "A"),
+        (4, 5, 2, 1, "A"),
+        (6, 5, 3, 4, "收藏纪念"),
+        (0, 6, 1, 2, "珠宝饰品"),
+        (3, 6, 1, 1, "C"),
+        (4, 6, 2, 3, "S"),
+        (1, 7, 2, 2, "A"),
+        (9, 7, 3, 2, "A"),
+        (0, 8, 1, 2, "S"),
+        (3, 8, 1, 1, "A"),
+        (1, 9, 1, 1, "Z"),
+        (2, 9, 1, 1, "C"),
+    ]
+    tiles = [
+        {"x": x, "y": y, "w": w, "h": h, "q" if len(label) == 1 else "c": label}
+        for x, y, w, h, label in outlines
+    ]
+    facts = {8001: "Z", 8206: 2, 8102: 16, 8104: 47}
+    bank = Bank(room=ROOM)
+    post = Evidence.capture("CBA", tiles, facts, (0, 0.0)).estimate(bank, [], None)
+    assert supported(post) and packed(post)
+    keep = post["w"] > 0
+    src = post["source"]
+    assert (src.qa[3, keep] == 47).all() and (src.n[4, keep] == 2).all()
+    assert (src.qa[1, keep] == 16).all()
+    # Unknown grades cannot make the 63 cells assigned to other grades
+    # available to S. A genuine contradiction must still be rejected.
+    try:
+        Evidence.capture("CBA", tiles, {**facts, 8104: 58}, (0, 0.0)).estimate(
+            bank, [], None
+        )
+    except ValueError as exc:
+        assert "占格" in str(exc)
+    else:
+        raise AssertionError("Impossible grade area was accepted")
+
+
 def test_exhaustion_does_not_spin():
     from reader import Reader
     reader = Reader()
@@ -232,6 +287,7 @@ if __name__ == "__main__":
     test_exact_count_markers()
     test_sparse_marker()
     test_exhaustion_does_not_spin()
+    ungraded_area()
     recovery()
     empty_partition()
     geometry()

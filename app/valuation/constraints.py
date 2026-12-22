@@ -154,7 +154,7 @@ class Plan:
                 if "topCell" in t:
                     from .bank import matches_top_cell
 
-                    weights *= matches_top_cell(bank, at, t["topCell"], t["c"])
+                    weights *= matches_top_cell(bank, at, t["topCell"], t.get("c"), t.get("topAxes", "v"))
                 if "itemId" in t:
                     weights *= ((at == t["x"] + 12*t["y"]) & (bank.ids == t["itemId"])).any(1)
                 elif categories and t.get("c") in categories:

@@ -136,13 +136,17 @@ def inspect_pictures(grid, targets, cache, diagnostics=None):
     return found
 
 
-def displayed_pictures(tiles, identity, offers, phase, confirmed, audit):
+def displayed_pictures(tiles, identity, offers, phase, confirmed, audit, *, largest_skill=False):
     """A flipped public card can have unreadable text. Never invent a receipt."""
     from item_fingerprint import locate
     unknown = phase == "pub" and any(o.get("given") and not o.get("id")
                                     and o.get("source", phase) == phase for o in offers)
     if not (unknown or confirmed):
-        return []
+        # Vivian can turn over a largest item without a card receipt.
+        # Do not infer its identity from the skill or select between ties.
+        if not largest_skill:
+            return []
+        tiles = largest_targets(tiles)
     # Require independent agreement between the live artwork component and
     # the stable board. A previously known outline can also turn face up.
     boxes = {(locate(t),t.get("q")) for t in identity.boxes}

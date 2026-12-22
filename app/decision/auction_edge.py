@@ -189,18 +189,35 @@ def evaluate(model, v, w, stage, mean):
     idx = int(bad[0]) if len(bad) else n
     cap = int(prices[idx - 1]) if idx else 0
     i = min(idx, n - 1) if cap < base else max(idx - 1, 0)
-    win = win_mass[i]
-    return dict(
-        cap=cap,
-        old=base,
-        price=int(prices[i]),
-        games=model[1],
-        follow=round(float(follow[i]), 5),
-        ifWon=round(float(acquired[i] / max(win, 1e-15))),
-        extra=round(float(gain[i])),
-        passRefund=round(float(passed[i])),
-        followRefund=round(float(lost[i])),
-    )
+    def details(j):
+        return dict(
+            price=int(prices[j]),
+            follow=round(float(follow[j]), 5),
+            ifWon=round(float(acquired[j] / max(win_mass[j], 1e-15))),
+            extra=round(float(gain[j])),
+            passRefund=round(float(passed[j])),
+            followRefund=round(float(lost[j])),
+        )
+
+    row = dict(cap=cap, old=base, games=model[1], **details(i))
+    # The headline edge may describe the NEXT rejected tick. Always test
+    # the gain at the actual proposed cap when deciding if a raise is weak.
+    if idx and gain[idx - 1] <= W.increment * .05:
+        row["marginal"] = details(idx - 1)
+    return row
+
+
+def stabilize(edge, prior, scope, now):
+    """Confirm only small positive one-tick raises on unchanged evidence."""
+    cap = edge["cap"]
+    if prior and prior[0] == scope and edge.get("marginal"):
+        _, last, since = prior
+        if cap == (last + W.increment if last else W.start):
+            since = now if since is None else since
+            if now - since < 1.5:
+                held = dict(edge, **edge["marginal"], pendingCap=cap, cap=last)
+                return held, (scope, last, since)
+    return edge, (scope, cap, None)
 
 
 def quote(market, hist, stage):

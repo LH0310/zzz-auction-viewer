@@ -1,7 +1,7 @@
 """Build identity stays numeric for log readers and local upgrades."""
 import re
 
-BUILD = 176
+BUILD = 177
 PUBLIC_VERSION = None
 VERSION = f"v{BUILD}"
 JOURNAL_VERSION = f"{BUILD}.0"

@@ -98,6 +98,7 @@ class Reader:
     self.rivals=[None]*3;self.faces_prev=None
     self.opening_at=None
     self.final_seen=False
+    self.sold=False
     self.history=history_panel.History()
     self.bias=(0,0.);self.room_values=();self.opponents=None
     self.role='auto';self.manual=None
@@ -132,12 +133,13 @@ class Reader:
     self.pub=None;self.view=None;self.last_full=None
     self.category_votes=None
     self.rush_key=None;self.rush_result=None;self.button=None
-    self.top_pending=None;self.top_mark=None
+    self.top_pending=None;self.top_mark=None;self.extrema={}
     self.disclosures=SkillReveals();clear_inferred(self);self.complete=CompleteReveals();self.reveal_grid=None
     self.generic=StableObjects();self.clue=None;self.phase_base=[];self.epoch=None
     self.final_grid=None;self.final_snapshot=None
     self.final_evidence=None;self.final_observations={}
     self.cover_cache=None
+    self.edge_state=None
     self.feedback=Feedback()
     self.duplicates=set()
     self.failed_evidence=None;self.key=None;self.last_ref=None;self.ref=None;self.current=[];self.issue=None
@@ -200,7 +202,7 @@ class Reader:
         self.final_evidence=None;self.final_observations={}
         self.feedback=Feedback()
         self.pub=None;self.view=None;self.last_full=None
-        self.top_pending=None;self.top_mark=None
+        self.top_pending=None;self.top_mark=None;self.extrema={}
         self.disclosures=SkillReveals();clear_inferred(self);self.complete=CompleteReveals();self.reveal_grid=None
         self.generic=StableObjects();self.clue=None;self.epoch=None
         self.recheck=None;self.category_votes=None;self.failed_evidence=None;self.key=None;self.refiner.reset()
@@ -501,7 +503,7 @@ class Reader:
                 ph=='lot' and rd==r for ph,rd,_ in self.book.entries):
             full=True
         visible=displayed_pictures(self.current,self.identity,self.audit.get('offers',()),
-                                   self.phase,full,self.audit)
+                                   self.phase,full,self.audit,largest_skill=self.hero==4)
         if visible:
             known={locate(t) for t in marks}
             marks=marks+[t for t in visible if locate(t) not in known]
@@ -520,7 +522,9 @@ class Reader:
                 tracker.confirmed=reviewed;tracker.pending=None
                 if self.hero==2:self.skill.confirmed=reviewed;self.skill.revision=None
                 items=self.reveal_info(reviewed)['reveal']['items']
-    if items and receipt in self.book.entries and CARDS[self.clue]['f']!=8:
+    if verified and self.phase=='gift' and len(self.gift_locked)>1:
+        self.gift_marks(self.current)
+    elif items and receipt in self.book.entries and CARDS[self.clue]['f']!=8:
         # Record what the grid actually revealed before pricing finishes.
         # Feedback checks these fields against the priced tiles later.
         entry=self.book.entries[receipt]
@@ -539,9 +543,26 @@ class Reader:
     if verified:self.finish_picture(now)
     self.board_state.commit(grid,pulse_key,now,items,verified)
 
- def reveal_info(self,tiles):
+ def gift_marks(self,tiles):
+    # Private receipts share a pre-gift board. The selected animation is
+    # only one of them. Attribute an exact, non-overlapping group to each.
+    claims={}
+    for key in self.book.entries:
+        k=key[2]
+        if key[:2]!=self.epoch or CARDS[k]['f']==8:continue
+        reveal=self.reveal_info(tiles,k).get('reveal',{})
+        items=reveal.get('items')
+        if items and (reveal.get('expected') is None or len(items)==reveal['expected']):
+            claims[key]=items
+    for key,items in claims.items():
+        if any(tile_mask(t)&tile_mask(other) for t in items
+               for alt,group in claims.items() if alt!=key for other in group):continue
+        self.book.entries[key].update(count=len(items),marks=[
+            {f:t[f] for f in ('x','y','w','h','q','c') if t.get(f) is not None} for t in items])
+
+ def reveal_info(self,tiles,k=None):
     rare=[];revealed=[]
-    k=self.clue
+    if k is None:k=self.clue
     if k:
         op,expected=(CARDS[k]['args']+[None])[:2]
         fields=['w' if f=='s' else f for f in reveal_fields(k) if f!='p']
@@ -589,21 +610,39 @@ class Reader:
     if self.issue or self.grid_disputed or any(self.audit.get(k) for k in
             ('verified_subset','unstable_grid','unverified_rare','deferred_marks','picker_open')):
         return tiles
-    if self.clue==16005 and self.epoch and self.epoch[0]==self.phase:
-        entry=self.book.entries.get((*self.epoch,16005))
-        if entry is not None and self.top_mark is None:
-            new=self.reveal_info(tiles)['reveal']['items']
-            if len(new)==1 and new[0].get('c') in CATS:
-                t=new[0]
-                self.top_mark=(t['x'],t['y'],t['c'])
-                entry['count']=1
-    if self.top_mark is None:return tiles
-    x,y,cat=self.top_mark
-    owners=[t for t in tiles if not t.get('region') and t.get('c')==cat
-            and tile_mask(t)&(1<<(12*y+x))]
-    if len(owners)!=1:return tiles
-    self.audit['top_price_mark']=dict(x=x,y=y,c=cat)
-    return [dict(t,topCell=12*y+x) if t is owners[0] else t for t in tiles]
+    if self.epoch and self.epoch[0]==self.phase:
+        for key,entry in self.book.entries.items():
+            k=key[2]
+            if key[:2]!=self.epoch or key in self.extrema:continue
+            axis={14:'q',15:'a',16:'v'}.get(CARDS.get(k,{}).get('f'))
+            if not axis:continue
+            if self.phase=='gift' and len(self.gift_locked)>1:
+                new=entry.get('marks',[])
+            elif k==self.clue:
+                new=self.reveal_info(tiles,k)['reveal']['items']
+            else:continue
+            if len(new)!=1:continue
+            t=new[0]
+            if t.get('dashed') or t.get('region'):continue
+            if axis=='q' and t.get('q') and any(
+                    u.get('q') and GRADES.index(u['q'])>GRADES.index(t['q']) for u in tiles):
+                continue
+            self.extrema[key]=(axis,dict(t))
+            entry['count']=1
+            if k==16005:self.top_mark=(t['x'],t['y'],t['c'])
+    if not self.extrema:return tiles
+    result=list(tiles)
+    for axis,mark in self.extrema.values():
+        cell=12*mark['y']+mark['x']
+        owners=[i for i,t in enumerate(result) if not t.get('region') and tile_mask(t)&(1<<cell)]
+        if len(owners)!=1:continue
+        i=owners[0];t=result[i]
+        if mark.get('w') and locate(t)!=locate(mark):continue
+        if any(mark.get(f) and mark[f]!=t.get(f) for f in ('q','c')):continue
+        axes=t.get('topAxes','v' if 'topCell' in t else '')
+        result[i]=dict(t,topCell=t.get('topCell',cell),topAxes=''.join(sorted(set(axes+axis))))
+        if axis=='v':self.audit['top_price_mark']=mark
+    return result
  def observe_selection(self,tiles,rd=None):
     # Replayed dark frames and stale captures must not certify a role reveal.
     return self.disclosures.observe(
@@ -934,6 +973,7 @@ class Reader:
     self.diagnostic_stage="read"
     raw=self._read(im)
     self.diagnostic_stage="display"
+    if self.audit.get("sale_banner"):return raw
     if self.phase=='history' and raw.get('mode')=='read':
         # The drawer covers the wallet, right edge and bidding controls.
         return raw
@@ -1094,9 +1134,9 @@ class Reader:
             self.preview_cache=(token,None)
             closed,rows,facts,_,confirmed=self.key[:5]
             retained=tuple((k,v) for k,v in facts if k<8500)
-            unmarked=tuple(tuple((k,v) for k,v in row if k!='topCell') for row in rows)
+            unmarked=tuple(tuple((k,v) for k,v in row if k not in ('topCell','topAxes')) for row in rows)
             attempts=[]
-            if unmarked!=rows:attempts.append((unmarked,facts,'未限最高价', [16005]))
+            if unmarked!=rows:attempts.append((unmarked,facts,'未限极值位置', sorted({key[2] for key in self.extrema})))
             for subset in dict.fromkeys((retained,())):
                 if subset!=facts:
                     attempts.append((rows,subset,'未计均价' if subset else '仅按格盘',
@@ -1482,6 +1522,13 @@ class Reader:
     if self.done:return out('done','本局已结束','已停止取景。如需再试，请重新开始。')
     if im.shape[:2]!=(480,852):return wait('画面尺寸不符')
     phase=self.stage(im)
+    if self.started and self.endVotes<2 and (phase=='bid' or (self.sold and phase in ('idle','history'))):
+        banner=2 if self.sold else screen.sale_banner(im)
+        if banner:
+            self.sold=banner==2
+            self.audit['sale_banner']=banner
+            self.phase='idle'
+            return wait('拍品成交，等待结算' if self.sold else '复核成交画面')
     if phase not in ('buy','bid'):self.venue_vote=None
     if phase!='bid':
         self.final_grid=None
@@ -1521,8 +1568,15 @@ class Reader:
         # monetary fields. Withhold attribution if the winner is uncertain.
         stable_amounts=bool(result and self.receipt and all(
             result.get(k)==self.receipt.get(k) for k in ('value','cost','winnerNet')))
-        if stable_amounts and result.get('won')!=self.receipt.get('won'):
-            result=dict(result,won=None)
+        # Keep raw title votes separate from the merged receipt. Otherwise
+        # one ambiguous frame overwrites every subsequent clear reading.
+        if not stable_amounts:self.winner_votes={True:0,False:0}
+        if result:
+            won=result.get('won')
+            if won is not None:self.winner_votes[won]+=1
+            winner=next((k for k,n in self.winner_votes.items()
+                         if n>=2 and not self.winner_votes[not k]),None)
+            result=dict(result,won=winner)
         if self.endVotes>1 and not stable_amounts:self.animated=True
         if not stable_amounts:self.last_verified=now
         verified=(stable_amounts and
@@ -1845,8 +1899,14 @@ class Reader:
     if self.rules==WEALTHY and not (info.get("partial") or info.get("subsetNote")):
         edge=edge_quote(self.opponents, decision, info.get("round") or self.lastRound)
         if edge:
+            from decision.auction_edge import stabilize
+            signal=info.get("rushSignal") or {}
+            scope=(getattr(self,"key",None),info.get("round") or self.lastRound,
+                   tuple(signal.get(k) for k in ("round","seat","hero","cards","shadow")))
+            edge,self.edge_state=stabilize(edge,getattr(self,"edge_state",None),scope,time.monotonic())
             cap=edge["cap"]
             info["bidEdge"]=edge
+    if not edge:self.edge_state=None
     price=current_price(im,self.ocr,self.rules) if im is not None else None
     if price:
         info["currentPrice"]=price
