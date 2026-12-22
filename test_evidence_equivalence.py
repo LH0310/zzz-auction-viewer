@@ -177,7 +177,44 @@ def test_frozen_group_route():
             assert estimate.call_args.kwargs["groups"]
 
 
+def test_sparse_mean_stream():
+    from box_stream import Routes, signature, opening_budget, stream_budget, route_check
+    tiles = [dict(x=0, y=0, w=2, h=1)]
+    for facts in ({8510:179595.45, 8512:519091.67}, {8510:200000, 8516:100000},
+                  {8510:200000, 8309:1740000}):
+        e = Evidence.capture("", tiles, facts, (0, 0.))
+        assert opening_budget(e, WEALTHY.name) == stream_budget(e, WEALTHY.name) >= 896
+    e = Evidence.capture("", tiles, {8510:179595.45}, (0, 0.))
+    assert opening_budget(e, WEALTHY.name) == 224
+    base = dict(completeCategories=["收藏纪念"], categoryWeighted=True, catalogueChecked=[8510,8512])
+    ordered = signature(dict(base, solver="importance", ordered=True))
+    grouped = signature(dict(base, solver="joint-groups", empirical=True))
+    routes = Routes(ordered, WEALTHY.name, None, ordered[2])
+    def add(sig, value):
+        part = (sig, np.full(120, value), np.full(120, 1/120), 1/120, 1/10,
+                np.zeros((5, 120), dtype=np.uint8))
+        assert routes.add(part, {8513:value}, 896)
+    for _ in range(3):
+        add(grouped, 100)
+    assert routes.selected is None
+    add(grouped, 100)
+    assert routes.selected == grouped
+    for _ in range(4):
+        add(ordered, 200)
+    add(grouped, 100)
+    assert routes.selected == ordered
+    for key, v in [(grouped,100), (ordered,200)]:
+        assert np.all(routes.pools[key].snapshot()["v"] == v)
+        assert all(q[8513] == v for q in routes.quotes[key])
+    for k, v in [(0,"other"), (2,()), (3,False), (5,()), (8,True), (-1,True)]:
+        bad = list(grouped)
+        bad[k] = v
+        assert route_check(tuple(bad), ordered, ordered[2])[1]
+    assert route_check(ordered, grouped, ordered[2])[1]
+
+
 if __name__ == "__main__":
+    test_sparse_mean_stream()
     test_frozen_group_route()
     test_category_equivalence()
     test_facts()

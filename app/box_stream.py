@@ -52,6 +52,23 @@ def stream_budget(evidence, room=None):
     return SIZE
 
 
+def opening_budget(evidence, room):
+    # A small pilot can survive on a handful of ordered layouts even when
+    # independent full batches all need the grouped price solver.
+    if (room == WEALTHY.name and not evidence.closed and evidence.tiles
+            and len(evidence.facts) >= 2):
+        from valuation.constraints import Plan
+        try:
+            plan = Plan(dict(evidence.facts))
+        except (KeyError, ValueError, TypeError):
+            # The designated worker reports contradictions to the reader.
+            return 224
+        if (len(plan.scopes) >= 2 and any(s.mean is not None for s in plan.scopes)
+                and not set(plan.facts) - set(plan.prices) - set(range(8201, 8207))):
+            return stream_budget(evidence, room)
+    return 224
+
+
 def first_budget(evidence, room, seed):
     # Both hosts must reproduce the same batch from the seed alone.
     base = stream_budget(evidence, room)
@@ -327,7 +344,7 @@ def sample(job, seed, size, timing=None, *, compact=False):
             checkpoint()
         return part, quotes
     except PartitionLimit as exc:
-        if menu == "first" and size == 224:
+        if menu == "first" and seed == 259831:
             return {"pendingGrid": str(exc)}
         return None
     except SearchExhausted:
@@ -335,7 +352,7 @@ def sample(job, seed, size, timing=None, *, compact=False):
         # let the pool escalate the next budget exactly as for low ESS.
         return None
     except ValueError as exc:
-        if menu == "first" and size == 224:
+        if menu == "first" and seed == 259831:
             return {"invalid": str(exc)}
         return None
     except (Cancelled, ArithmeticError):
@@ -536,8 +553,20 @@ class Mixture:
         return box
 
 
+def grouped_fallback(actual, sig):
+    # Bank.estimate only emits joint-groups after the ordered proposal
+    # fails support. Allow a separate replicated pool, never shared draws.
+    return (sig[1] and not actual[1]
+            and sig[0] in ("importance", "E/importance")
+            and actual[0] in ("joint-groups", "E/joint-groups")
+            and (sig[0] == "importance" or actual[0] == "E/joint-groups")
+            and actual[2:] == sig[2:])
+
+
 def route_check(actual, sig, categories):
     """Shared by quote workers and final admission. Always recheck on receipt."""
+    if grouped_fallback(actual, sig):
+        return False, None
     # The small first solve may have fallen back to visible items only.
     # Only the exact skill disclosure on this evidence can supersede it.
     recovery = (not sig[2] and sig[3] is None and bool(actual[2])
@@ -679,7 +708,7 @@ class Routes:
         if pool.count<2 or (requires_pool_gate(actual) and np.any(pool.effective() < (32,12))):
             return True
         ready = pool.count >= 4 and np.all(pool.effective() >= (48,16))
-        if recovery and not ready:
+        if (recovery or grouped_fallback(actual, sig)) and not ready:
             return True
         if self.selected is None:
             self.selected=actual
@@ -693,7 +722,8 @@ class Routes:
                 empirical = (self.room == WEALTHY.name and
                              str(key[0]).startswith("E/") and
                              str(key[0])[2:].split("/mass-")[0] == str(self.sig[0]).removeprefix("E/").split("/mass-")[0])
-                return bool(key[2]), bool(key[3]), key[-1], empirical, "/mass-" in str(key[0])
+                return (not grouped_fallback(key, sig), bool(key[2]), bool(key[3]),
+                        key[-1], empirical, "/mass-" in str(key[0]))
             if rank(actual) > rank(old) and ready:
                 self.selected=actual
                 self.switches+=1
@@ -1096,7 +1126,7 @@ class Stream:
                     # Retain the previous pool for a nested count preview until
                     # this exact observation has a supported signature.
                     if sig is None and old and old[1] and old[0][:2] == key[:2]:
-                        prior = (old, mix if route is None or route[2] == old[1][2] else None)
+                        prior = (old, mix if route is None or route[1:3] == old[1][1:3] else None)
                     elif sig and prior and old and old[1] is None:
                         old, mix = prior
                         route = None
@@ -1110,7 +1140,7 @@ class Stream:
                             and old[1]
                             and old[0][:2] == key[:2]
                             and old[1][1:8] == sig[1:8]
-                            and (route is None or route[2] == sig[2])
+                            and (route is None or route[1:3] == sig[1:3])
                             and mix
                         ):
                             preview = mix.filter_counts(old[3][1], evidence)
@@ -1222,7 +1252,7 @@ class Stream:
                     and generation == self.epoch.value
                 ):
                     if first:
-                        submit(job, 259831, 224)
+                        submit(job, 259831, opening_budget(evidence, bank.room))
                         first = False
                         continue
                     if replay:
@@ -1333,6 +1363,8 @@ class Stream:
                             seed = next(SEEDS)
                             submit(job, seed, size)
                     box = mix.snapshot(evidence)
+                    if grouped_fallback(route, sig):
+                        box["layoutApproximation"] = True
                     if route[-1]:
                         box["streamPrior"] = len(job[3])
                     PriceAxis.prepare(box, self.bounds)

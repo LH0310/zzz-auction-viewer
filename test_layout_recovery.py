@@ -139,11 +139,14 @@ def stream():
             assert solve.call_count == 1 and "layoutRecovery" not in p
         with patch.object(Evidence, "estimate", side_effect=SearchExhausted("miss")):
             assert box_stream.sample(job, 259831, 224) is None
+            assert box_stream.sample(job, 259831, 896) is None
         from valuation.ordered import PartitionLimit
         with patch.object(Evidence, "estimate", side_effect=PartitionLimit("split")):
             assert box_stream.sample(job, 259831, 224) == {"pendingGrid":"split"}
+            assert box_stream.sample(job, 259831, 896) == {"pendingGrid":"split"}
         with patch.object(Evidence, "estimate", side_effect=ValueError("contradiction")):
             assert box_stream.sample(job, 259831, 224) == {"invalid":"contradiction"}
+            assert box_stream.sample(job, 259831, 896) == {"invalid":"contradiction"}
     assert not hasattr(bank, "stream_retry")
     with patch("valuation.service.compute", return_value=None) as solve:
         assert e.estimate(bank, (), None, recover=False) is None
