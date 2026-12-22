@@ -1,5 +1,5 @@
 {
-  "app/adaptive.py": "ae35b4a2a2d718f0a4e00b78b4cfa5e0a5a3eb3cc1697efd74a1a21eb4be5662",
+  "app/adaptive.py": "7f49f84a11d26ecf38463ee2004421d699003b5374f867a8889f721363e82974",
   "app/alerts.py": "c25ec013b79baaee5de361ffae029c780b609ff8373f594b38559edbb919525c",
   "app/box_stream.py": "e65259f03d019b10426c4288c414cbc5a127798b2ed9c5b75a102f4330bc7a5e",
   "app/contour_cuda.py": "ac7dfc597ed0182a05715840d64f6cfeadfe4e03d3ed6f95c900bedd65c1aec7",
@@ -90,7 +90,7 @@
   "rust/placement.rs": "26135d403e8861072c569f068876bfb051f49b6c1824a270eed0ca7018a9dc25",
   "rust/residual.rs": "7402b07714392f46dff3df21876cc75345fc6936b9302d8aaaa68175b72c0319",
   "rust/sampling.rs": "7d63d026d8339f08e4ffe39da4f881fbc115d24d4b54498f6f252aa2e6eb444a",
-  "test_adaptive.py": "8f4e48901a5f6023583012b736473c0841913a43f32f346382e79b1c53facab6",
+  "test_adaptive.py": "a62b49d624ec0e24cda2ceb870ae7fc03cb258e3c242cff7fccea87a282bfc71",
   "test_candidate_tilt.py": "dc1a8794544aab95bbae7e716c52827aaae536b9b261b655e36e376e8d6c87a0",
   "test_catalogue_position.py": "a56a6f6e1525bfb6826a72b103a6eff326133ec073b0a4d8fa6a561649ce7c40",
   "test_clue_review.py": "ee0620176abb1187b883c4df87bd377fcd67877b9332fa5acf25d4571f5dc9c9",

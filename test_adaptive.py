@@ -17,6 +17,11 @@ def test_policy():
     ]
     d = describe(hybrid, (1 << 28) - 1, 28, 32, 14000)
     assert (d.physical, d.efficient, d.maximum) == (20, 12, 12)
+    # At idle Windows parked eight of twelve E-cores on a 14700F. The
+    # adaptive pool is created once, so its ceiling must still be twelve.
+    idle = [(i, k, c, int(i >= 20)) for i, k, c, _ in hybrid]
+    assert describe(idle, (1 << 28) - 1, 28, 32, 14000) == d
+    assert describe(idle, (1 << 20) - 1, 28, 32, 14000).maximum == 4
     for cores in (2, 4, 6, 8, 16):
         rows = [(i, i // 2, 0, 0) for i in range(cores * 2)]
         dev = describe(rows, (1 << (cores * 2)) - 1, cores * 2, 16, 8000)

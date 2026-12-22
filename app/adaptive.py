@@ -35,10 +35,13 @@ class Device:
 def describe(rows, allowed, logical, ram, free):
     # Unknown topology or multiple CPU groups: avoid imposing affinity.
     cores = {}
+    # A parked CPU still belongs to the process. Parking changes while the
+    # machine idles. Sampling this flag at launch would pin the pool size,
+    # affinity and learned device identity to one transient power state.
     live = [
         (i, k, c)
-        for i, k, c, parked in rows
-        if not parked and 0 <= i < 64 and allowed & (1 << i)
+        for i, k, c, _parked in rows
+        if 0 <= i < 64 and allowed & (1 << i)
     ]
     if not live or len(set(i for i, _, _ in live)) != len(live) or logical > 64:
         physical = max(1, min(logical, allowed.bit_count() or logical) // 2)
