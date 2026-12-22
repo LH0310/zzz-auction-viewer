@@ -184,6 +184,31 @@ def read_amount(im, i, t, k, top, lower, read, facts, audit):
     return parse(alt)
 
 
+def wrapped_largest_title(im, slot, key, top, lower, read):
+    """15007 can wrap just 类, which often disappears in the full-width crop."""
+    if key not in (None, 15008) or top[1] < .80:
+        return key
+    if lower[1] > .55 and len(norm(lower[0])) > 1:
+        return key
+    # 15008 ends in 品质和品类 too, but has no word before 品质.
+    # Never infer the outline from the suffix alone.
+    han = r"[\u4e00-\u9fff]"
+    pattern = rf"{han}{{0,4}}1件占格最多{han}品的({han}{{1,2}})品质{han}品类?"
+    hit = re.fullmatch(pattern, norm(top[0]))
+    if not hit:
+        return key
+    if hit[1].startswith("轮"):
+        return 15007
+    # A long title classified as the shorter card needs independent
+    # support. Shift the crop one pixel; abstain on an ambiguous reread.
+    y = 109 + 96 * slot
+    text, confidence = read(im, [(599, y, 809, y + 21)])[0]
+    retry = re.fullmatch(pattern, norm(text))
+    if confidence >= .80 and retry and retry[1].startswith("轮"):
+        return 15007
+    return None
+
+
 def observe(im, phase, hero, read, mark, facts, audit):
     count = 1 if phase == "pub" else 3
     topboxes = [(598, 109 + 96 * j, 809, 130 + 96 * j) for j in range(count)]
@@ -214,6 +239,10 @@ def observe(im, phase, hero, read, mark, facts, audit):
         if len(norm(t)) >= 13 and "。" not in t and lower[1] > 0.55 and len(norm(lower[0])) >= 2:
             t += lower[0]
         k = (match(norm(t)) or match(norm(top[0]))) if top[1] > 0.48 else None
+        if phase == "buy" and k in (None, 15008):
+            k = wrapped_largest_title(im, i, k, top, lower, read)
+            if k == 15007:
+                audit["wrapped_largest_slot"] = i + 1
         given = given_flags[i]
         cost = price_pair(*pr) if i in prices else None
         if i in prices and not cost:

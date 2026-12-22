@@ -156,7 +156,50 @@ def test_receipt_attribution():
     assert view["clueUpdate"]["status"]=="未读到对应轮廓"
 
 
+def test_largest_title_single_character_wrap():
+    from recognition.cards import wrapped_largest_title, observe
+    from game_rules import CARDS
+    import numpy as np
+
+    def parse(top, low, key=None, read=None):
+        return wrapped_largest_title(None, 2, key, top, low, read)
+
+    head = "随机显示1件占格最多藏品的轮廉、品质和品"
+    assert parse((head, .92), ("类。", .91)) == 15007
+    assert parse((head, .92), ("。", .44)) == 15007
+    assert parse((head, .72), ("", 0)) is None
+    assert parse((head, .92), ("其他信息", .95)) is None
+    short = ("随机显示1件占格最多藏品的品质和品", .96)
+    assert parse(short, ("类。", .91), 15008) == 15008
+    conflict = ("随机显示1件占格最多健品的驼率，品质和品", .85)
+    def retry(im, boxes):
+        assert boxes == [(599, 301, 809, 322)]
+        return [(head, .89)]
+    assert parse(conflict, ("", 0), 15008, retry) == 15007
+    assert parse(conflict, ("", 0), 15008, lambda *_: [conflict]) is None
+    for k, card in CARDS.items():
+        if k != 15007:
+            assert parse((card["label"], .99), ("", 0)) is None
+    for slot in range(3):
+        tops = [("随机显示1件占格最多藏品的轮廓。", .99),
+                ("随机显示5件藏品的品质。", .99)]
+        tops.insert(slot, (head, .92))
+        def read(im, boxes):
+            return [tops[(y - 109) // 96] if x == 598 and y in (109, 205, 301)
+                    else ("。", .44) if x == 598 else ("6,000", .99)
+                    for x, y, _, _ in boxes]
+        audit = {}
+        menu = observe(np.zeros((480, 852, 3), np.uint8), "buy", 5, read,
+                       lambda im, i: False, {}, audit)
+        expected = [15001, 2105]
+        expected.insert(slot, 15007)
+        assert [c["id"] for c in menu.offers] == expected
+        assert all(c["price"] == 6000 for c in menu.offers)
+        assert audit["wrapped_largest_slot"] == slot + 1
+
+
 if __name__ == "__main__":
+    test_largest_title_single_character_wrap()
     test_receipt_attribution()
     test_wrapped_acquired()
     test_live_menu()
