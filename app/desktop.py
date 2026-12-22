@@ -57,6 +57,8 @@ class Analyzer:
         self.feed=feed;self.result=None;self.prefs=prefs;self.epoch=0
         self.running=True;self.enabled=False;self.reset_at=0;self.reason='shutdown'
         self.rounds=Rounds(Reader(),folder,defer=True)
+        from recognition.failure_frames import Recorder, enabled
+        self.rounds.archive=Recorder(self.rounds.log.folder,enabled(NATIVE))
         self.rounds.log.monitor = os.getenv("AUCTION_PERF_LOG", "0") != "0"
         from box_stream import desktop_stream
         self.stream=self.rounds.reader.stream=desktop_stream(NATIVE)
@@ -77,11 +79,14 @@ class Analyzer:
     def settlement(self,stamp,small,client):
         # Only the verified game client can reach this callback. The raw
         # buffer expires on return; the journal owns its snapshot.
-        if not self.enabled or not self.rounds.active:
+        if not self.enabled or not (self.rounds.active or self.rounds.candidate):
             return
         archive=self.rounds.log.settlement_image
-        if archive is not None and self.rounds.reader.stage(small)=="settle":
+        if self.rounds.active and archive is not None and self.rounds.reader.stage(small)=="settle":
             archive.observe(stamp,small,client)
+        if self.rounds.archive.active:
+            from recognition.failure_frames import native_copy
+            return native_copy(client)
 
     def loop(self):
         prev=0;handled=0
@@ -97,7 +102,7 @@ class Analyzer:
                 self.commands.apply(self.rounds)
                 p=self.feed.packet
                 if not self.enabled or not p or p[0]<=self.after or p[0]<=prev:continue
-                stamp,im,key=p;prev=stamp
+                stamp,im,key=p[:3];prev=stamp
                 if time.monotonic()-stamp>.65:continue
                 self.rounds.diagnostics.begin()
                 try:
@@ -105,7 +110,7 @@ class Analyzer:
                     if stream is not None and stream.settlement_observer is None:
                         stream.settlement_observer=lambda ts,small,client,owner=stream: (
                             self.settlement(ts,small,client) if self.feed.current is owner else None)
-                    x=self.rounds.feed(im,*self.options)
+                    x=self.rounds.feed(im,*self.options,original=p[3] if len(p)>3 else None,stamp=stamp)
                     reader=self.rounds.reader
                     recognition=0.
                     if self.rounds.active and reader.phase in ("buy","lot") and "ms" in x:
@@ -131,6 +136,7 @@ class Analyzer:
         finally:
             decoder.close()
             self.rounds.close('shutdown')
+            self.rounds.archive.close()
             self.stream.close()
     def close(self):
         self.running=False;self.feed.event.set()
@@ -169,6 +175,7 @@ class Viewer:
                    update=self.pending,screen=[u.GetSystemMetrics(0),u.GetSystemMetrics(1)],
                    geometry=self.feed.geometry,stage=self.rounds.detected if self.feed.packet else None,
                    mode=self.latest.get('mode'),reader_alive=self.worker.thread.is_alive())
+        value["failureFrames"]=self.rounds.archive.status()
         peer=self.worker.stream.peer
         if peer:
             self.worker.stream.game_active=self.rounds.active

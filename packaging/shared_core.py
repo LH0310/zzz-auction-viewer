@@ -9,10 +9,11 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = "packaging/shared_core.json"
 GROUPS = ("app/valuation/", "app/recognition/", "rust/")
-FIXED = """adaptive alerts box_stream contour_cuda contour_v2 game_rules grid_geometry infer
+FIXED = """replay_failures adaptive alerts box_stream contour_cuda contour_v2 game_rules grid_geometry infer
 peer refine decision/auction_edge decision/menu decision/random_clues decision/clue_value decision/information selection_evidence perf_log sampling_panel worker_schedule""".split()
 MAP = {f"app/{name}.py": f"app/{name}.py" for name in FIXED}
-MAP.update({"app/valuation/auction_cpu.dll": "trained/auction_cpu.dll",
+MAP.update({"tests/test_failure_frames.py": "test_failure_frames.py",
+            "app/valuation/auction_cpu.dll": "trained/auction_cpu.dll",
             "app/whole/vectors.npz": "trained/vectors.npz",
             "tests/test_complete_reveals.py": "test_complete_reveals.py",
             "tests/test_rush_resume.py": "test_rush_resume.py",
@@ -77,6 +78,10 @@ def verify(read, names, repo=None, ref="main"):
         raise ValueError("Missing shared desktop stream entry")
     if b"scene_live.capture_live(self,closed,tiles,covered)" not in read("app/reader.py"):
         raise ValueError("Missing common evidence capture")
+    if (b"native_copy(client)" not in read("app/desktop.py")
+            or b"self.archive.observe(" not in read("app/desktop_core.py")
+            or b"original=self.settlement_observer(" not in read("app/native_capture.py")):
+        raise ValueError("Missing failure-frame integration")
     print("Shared core verified:",len(actual),"files", "(upstream)" if repo else "(snapshot)")
 
 

@@ -1,0 +1,115 @@
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import cv2 as cv
+import numpy as np
+from desktop_core import Rounds
+from game_rules import WEALTHY
+from reader import Reader
+from recognition import failure_frames as ff
+from replay_failures import image, replay
+
+
+def test_archive():
+    src = np.zeros((480, 852, 3), np.uint8)
+    src[17:39, 772:803] = (5, 15, 185)
+    src[19:39, 457:543] = (0, 207, 160)
+    src[84:95, 495:750] = 220
+    src[-10:, -30:] = 145
+    big = cv.resize(src, (2560, 1440), interpolation=cv.INTER_NEAREST)
+    buffer = cv.cvtColor(big, cv.COLOR_BGR2BGRA)
+    raw = ff.native_copy(buffer)
+    buffer[:] = 0
+    im = ff.normalized(raw)
+    assert not im[-1, -1].any()
+    log = SimpleNamespace(id="20261222-112233-12abcd34", seq=0, tick=0)
+    reader = Reader()
+    reader.lastRound = 1
+    context = {
+        "role": "auto",
+        "reach": "auto",
+        "round": 1,
+        "venue": WEALTHY.name,
+        "hero": None,
+    }
+    with (
+        TemporaryDirectory() as tmp,
+        patch.dict(os.environ, AUCTION_FAILURE_FRAMES="0"),
+    ):
+        assert not ff.enabled(tmp)
+
+        def send(phase, err=False):
+            rec.observe(
+                log,
+                reader,
+                {"error": "ValueError" if err else None, "q": [1]},
+                phase,
+                im,
+                raw,
+                log.seq * 0.1,
+                context,
+            )
+            log.seq += 1
+
+        rec = ff.Recorder(tmp, False)
+        send("buy", True)
+        rec.close()
+        rec = ff.Recorder(tmp, True)
+        send("idle", True)
+        send("bid")
+        send("bid")
+        assert not rec.root.exists()
+        reader.audit["historyPanel"] = {"stable": 0}
+        send("history")
+        send("history")
+        rec.reset()
+        send("history")
+        rec.close()
+        assert rec.saved == 2, rec.status()
+        events = sorted(rec.root.rglob("event.json"))
+        assert len(events) == 2
+        event = events[0]
+        assert np.array_equal(image(event.parent / "original.png"), big)
+        meta = json.loads(event.read_bytes())
+        assert [f["seq"] for f in meta["frames"]] == [3, 4, 5, 6]
+        assert len(json.loads(events[1].read_bytes())["frames"]) == 1
+        assert "history_unread" in meta["reasons"]
+        meta["observed"]["hero"] = 12345
+        event.write_text(json.dumps(meta))
+        result = replay(event, original=True)
+        assert result["inputMatches"] and result["reads"][2]["hero"] != 12345
+        assert result["reads"][2]["phase"] == "history", result["reads"]
+        with patch.object(ff, "RESERVE", 10**20):
+            rec = ff.Recorder(tmp, True)
+            send("lot", True)
+            rec.close()
+            assert rec.dropped == 1 and rec.saved == 0 and rec.error
+        assert len(list(rec.root.rglob("event.json"))) == 2
+
+
+def test_exception():
+    with TemporaryDirectory() as tmp:
+        r = Rounds(Reader(), tmp)
+        r.archive = ff.Recorder(tmp, True)
+        im = np.zeros((480, 852, 3), np.uint8)
+        with (
+            patch.object(r.reader, "stage", return_value="buy"),
+            patch.object(r.reader, "read", side_effect=ValueError),
+        ):
+            r.feed(im)
+            r.feed(im, original=im)
+        r.close("manual")
+        r.archive.close()
+        assert r.archive.saved == 1, r.archive.status()
+        event = json.loads(next(Path(tmp).rglob("event.json")).read_bytes())
+        assert event["seq"] == 1 and "exception" in event["reasons"]
+
+
+if __name__ == "__main__":
+    test_archive()
+    test_exception()
+    print("PASS failure recording and original-pixel replay")
