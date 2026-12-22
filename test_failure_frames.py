@@ -143,7 +143,37 @@ def test_bid_reserve():
         assert "sampling_reset" in reset["reasons"] and reset["quote"]["batches"] == 0
 
 
+def test_low_disk_recovery_and_multi_gift():
+    reader = Reader()
+    reader.hero = 11
+    reader.lastRound = 2
+    reader.phase = "gift"
+    reader.audit["giftProbe"] = dict(expected=3, confirmedCards=[7003])
+    log = SimpleNamespace(id="20261223-001950-52f9366d", seq=0, tick=0)
+    im = np.zeros((480, 852, 3), np.uint8)
+    with TemporaryDirectory() as tmp:
+        rec = ff.Recorder(tmp, True)
+        with patch.object(ff.shutil, "disk_usage", return_value=SimpleNamespace(free=3*1024**3)):
+            rec.check_storage(0)
+            rec.probe.result()
+            assert rec.status()["limit"] == "disk" and rec.warning() and not rec.can_capture
+            rec.observe(log, reader, {}, "idle", im, im, 1., {})
+            assert not rec.root.exists()
+        rec.check_storage(16)
+        rec.probe.result()
+        assert rec.can_capture and not rec.warning()
+        for seq, stamp in enumerate([95.875, 96.234, 97.5, 98.0, 104.0]):
+            log.seq = seq
+            rec.observe(log, reader, {}, "idle", im, im, stamp, {})
+        rec.close()
+        events = [json.loads(p.read_bytes()) for p in sorted(rec.root.rglob("event.json"))]
+        assert [e["reasons"] for e in events] == [["gift_start"], ["gift_stable"]], rec.status()
+        assert all(e["observed"]["giftCards"] == [7003] and e["original"] for e in events)
+        assert len(list(rec.root.rglob("original.png"))) == 2
+
+
 if __name__ == "__main__":
+    test_low_disk_recovery_and_multi_gift()
     test_bid_reserve()
     test_archive()
     test_exception()

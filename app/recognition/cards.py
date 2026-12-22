@@ -502,3 +502,51 @@ def rush_gift(im, read, audit=None):
                 return None
         answers.append((k, amount))
     return answers[0] if answers[0] == answers[1] else None
+
+def extra_gifts(im, read):
+    """Only after private ownership was established. Follow ink below
+    the main answer, allowing wrapped values but never joining clues."""
+    import numpy as np
+    # Same text column as rush_gift. Stop at a blank line or oversized
+    # graphic rather than interpreting a card elsewhere in the sidebar.
+    ink = im[143:240, 598:809].min(axis=2)
+    rows = (ink > 146).sum(axis=1) >= 3
+    edges = np.flatnonzero(np.diff(np.r_[False, rows, False])).reshape(-1, 2)
+    lines = []
+    end = 143
+    for a, b in edges + 143:
+        if a-end > 22 or b-a > 17:
+            break
+        if b-a < 6:
+            continue
+        end = b
+        if a > 143 and b < 240:
+            lines.append(int((a+b)//2))
+        if len(lines) == 5:
+            break
+    if not lines:
+        return []
+    boxes = [(598,y-8,810,y+9) for y in lines]
+    words = read(im, boxes+[(601,y-9,808,y+8) for y in lines])
+    results = []
+    for side in (words[:len(lines)], words[len(lines):]):
+        parsed = {}
+        for j, (text, score) in enumerate(side):
+            if score < .84 or "?" in norm(text):
+                continue
+            k = match(norm(text))
+            if not k:
+                continue
+            if not text.strip().endswith("。"):
+                if j+1 == len(side) or lines[j+1]-lines[j] > 18:
+                    continue
+                tail, confidence = side[j+1]
+                if (confidence < .84 or match(norm(tail))
+                        or not tail.strip().endswith("。")):
+                    continue
+                text += tail
+            answer = identify(text)
+            if answer and answer[0] == k:
+                parsed[j] = answer
+        results.append(parsed)
+    return [v for j,v in results[0].items() if results[1].get(j)==v]

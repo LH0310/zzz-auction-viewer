@@ -152,7 +152,33 @@ def test_budget():
     assert np.array_equal(p.extend((0,),100000),ref)
 
 
+def test_unmatched_public_picture():
+    # A missing icon ID must not turn eight public pictures into an exact
+    # count of seven. Neither the end screen nor a guessed item ID is used.
+    r = Reader()
+    r.hero, r.room, r.phase, r.lastRound = 11, True, "pub", 1
+    r.epoch, r.clue, r.phase_base = ("pub", 1), 5004, []
+    r.book.entries["pub",1,5004] = {}
+    cat = "战术装备"
+    board = [dict(x=5,y=0,q="S",c=cat,w=3,h=2),dict(x=8,y=0,q="A",w=2,h=2)]
+    def read(fresh=True):
+        if fresh:
+            r.reveal_grid = list(board)
+        r.audit = dict(picture_category=cat, visible_pictures=dict(candidates=2))
+        actual = list(board)
+        return apply_reveals(r, actual, Reveal()), actual
+    assert not read()[0].explicit
+    assert not read(False)[0].explicit
+    read()
+    tag, tiles = read()
+    assert tag.explicit == (cat,) and tiles[1]["c"] == cat and "itemId" not in tiles[1]
+    assert "c" not in board[1]
+    board[1] = dict(board[1], c="收藏纪念")
+    assert not read()[0].explicit
+
+
 if __name__ == "__main__":
+    test_unmatched_public_picture()
     test_reveals()
     test_progressive_receipt()
     test_budget()

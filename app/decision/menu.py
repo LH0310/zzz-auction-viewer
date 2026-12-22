@@ -5,8 +5,35 @@ from presentation import out
 from .information import quote, SPARSE_QUOTE
 
 
+def second_purchase(reader, rd, rows, fee):
+    """Fione may buy once more after a confirmed first-round receipt."""
+    if (reader.phase != "buy" or rd != 1 or reader.hero != 11
+            or fee != reader.rules.buy_price or len(rows) != 3
+            or len({k for k, _, _ in rows}) != 3
+            or any(k not in CARDS or price != (None if given else fee)
+                   for k, price, given in rows)
+            or reader.grid_disputed or reader.issue
+            or any(reader.audit.get(k) for k in ("value_conflict", "unstable_grid",
+                    "deferred_marks", "unverified_rare", "picker_open", "skill_transition"))):
+        return False
+    receipts = [k for phase, r, k in reader.book.entries if (phase, r) == ("buy", rd)]
+    bought = [k for k, _, given in rows if given]
+    if len(bought) != 1 or receipts != bought:
+        return False
+    k = bought[0]
+    entry = reader.book.entries["buy", rd, k]
+    if CARDS[k]["f"] == 8:
+        return k in reader.facts and entry.get("amount") == reader.facts[k]
+    return bool(entry.get("count") or entry.get("pictureMarks"))
+
+
 def quote_ids(phase, rows, tiles=()):
     """Subsample a richer uniform draw only when the eligible pools match."""
+    if (phase == "buy" and len(rows) == 3 and sum(bool(g) for _, _, g in rows) == 1
+            and all((price is None) == bool(g) for _, price, g in rows)):
+        # Only the confirmed second-purchase path requests these quotes.
+        # Keep the original slot mapping in rows for HUD and audio.
+        return tuple(k for k, _, given in rows if not given)
     ids = tuple(k for k, _, _ in rows)
     if (phase != "buy" or len(ids) != 3 or len(set(ids)) != 3
             or any(k not in CARDS or given or not fee or fee <= 0 or fee % 100
@@ -64,6 +91,10 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
                     priceLabel="待确认",
                 )
             )
+            continue
+        if phase == "buy" and given and info.get("secondPurchase"):
+            picks.append(dict(slot=j+1, name=txt(k), fee=None, budget=None, gain=None,
+                              purchased=True, dominated=True, priceLabel="已购", why="已计入本次估值"))
             continue
         if k not in active:
             picks.append(dict(slot=j+1, name=txt(k), fee=price, budget=None, gain=None,
@@ -131,7 +162,7 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
         best = max(clear, key=lambda c: c["gain"], default=None)
         note = "待核对第 " + "、".join(missing)
         if len(missing) == 1 and missing[0].endswith("价格"):
-            card = picks[int(missing[0][0]) - 1]
+            card = info["cards"][int(missing[0][0]) - 1]
             note = "第 " + str(card["slot"]) + " 张价格待核对 · " + card["priceLabel"]
         msg = (
             "已读卡中第 " + str(best["slot"]) + " 张有余量"

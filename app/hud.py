@@ -406,6 +406,7 @@ class HUD(Paint):
         self.txt(198,18.5,scene,14,YELLOW,'bold',56,'l',True,.5)
         trace=(x.get('journal') or {}).get('grid') or {}
         flag='日志异常' if (x.get('journal') or {}).get('ok') is False else '格盘缺帧' if trace.get('error') or trace.get('dropped') else '局后更新' if updating else (f"#{x['match']:02d}" if type(x.get('match'))==int else VERSION)
+        if x.get('archiveWarning') and flag[0] in '#vd':flag=x['archiveWarning']
         if x.get('secondsLeft') is not None and flag[0] in '#vd':
             flag=str(x['secondsLeft'])+'s'
         self.txt(303,19,flag,11 if len(flag)>=4 else 12,ASH if flag[0] in '#vd' else YELLOW,'bold',45,'r')

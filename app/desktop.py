@@ -84,7 +84,7 @@ class Analyzer:
         archive=self.rounds.log.settlement_image
         if self.rounds.active and archive is not None and self.rounds.reader.stage(small)=="settle":
             archive.observe(stamp,small,client)
-        if self.rounds.archive.active:
+        if self.rounds.archive.can_capture:
             from recognition.failure_frames import native_copy
             return native_copy(client)
 
@@ -358,6 +358,9 @@ class Viewer:
         self.ack=None
         self.retry_price=False
         self.latest=self.snapshot(time.monotonic())
+        self.rounds.archive.check_storage(now)
+        warning=self.rounds.archive.warning()
+        if warning:self.latest=dict(self.latest,archiveWarning=warning[0])
         if self.fore and self.latest.get('q'):self.review=self.latest
         if not self.rounds.active or self.prefs['paused']:self.review=None
         self.report('paused' if self.prefs['paused'] else 'waiting' if not self.target else
@@ -392,6 +395,7 @@ class Viewer:
                 label=('助手 · 已暂停' if self.prefs['paused'] else '等待《绝区零》' if not self.target else
                        '切回游戏后继续' if not self.fore else '正在核对拍卖阶段' if self.rounds.candidate else
                        '已连接 · 等待下局' if self.rounds.after else '已连接 · 未见拍卖面板')
+                if warning and not self.prefs['paused']:label=warning[1]
                 self.strip.compact(("模型 · " if LOCAL else "")+label,self.prefs['paused'])
             else:self.strip.draw(self.latest,self.prefs['paused'],self.pending)
             if self.ack:

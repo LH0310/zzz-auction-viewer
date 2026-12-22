@@ -74,6 +74,11 @@ def verify(read, names, repo=None, ref="main"):
         changed = [n for n in actual.keys() | baseline.keys() if actual.get(n)!=baseline.get(n)]
         if changed:
             raise ValueError(f"Shared core mismatch, run packaging/shared_core.py --sync: {sorted(changed)}")
+    if (any(marker not in read("app/reader.py") for marker in
+            (b"second_purchase(self,", b"cards.extra_gifts(", b"suspended_preview", b"peakThreadMs"))
+            or b"archive.check_storage(" not in read("app/desktop.py")
+            or b"archiveWarning" not in read("app/hud.py")):
+        raise ValueError("Missing purchase, gift, transition or recording integration")
     if b"desktop_stream(NATIVE)" not in read("app/desktop.py"):
         raise ValueError("Missing shared desktop stream entry")
     if (b"recovered=dark_centres(" not in read("app/manifest.py")

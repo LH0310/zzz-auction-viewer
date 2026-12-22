@@ -32,6 +32,9 @@ def warm_ocr(engine):
 def read_regions(im, boxes, phase, memo, engine, stats=None):
     # Compare against the last OCR input, not the last frame. Do not allow
     # a series of small deltas to hide a full digit change.
+    # Gift rows and public reveals can alternate between identical pixel
+    # variants during animation. Only reuse a high-confidence byte match.
+    variants_phase = phase in ("pub", "gift", "idle", "lot")
     batch = []
     indexes = []
     out = [None] * len(boxes)
@@ -75,6 +78,13 @@ def read_regions(im, boxes, phase, memo, engine, stats=None):
                     continue
                 if stats is not None:
                     stats["priceMiss"] = stats.get("priceMiss", 0) + 1
+            if variants_phase and not price and x >= 590:
+                hit = memo.get(("exact", b), {}).get(raw.tobytes())
+                if hit is not None:
+                    out[i] = hit
+                    if stats is not None:
+                        stats["exactReuse"] = stats.get("exactReuse", 0) + 1
+                    continue
             indexes.append((i, b, raw.copy(), price))
             batch.append(crop(im, b))
     if batch:
@@ -89,6 +99,11 @@ def read_regions(im, boxes, phase, memo, engine, stats=None):
             if phase == "buy" and b[0] >= 590 and pair[1] >= .92:
                 variants = memo.setdefault(("buy", b), {})
                 if len(variants) >= 4:
+                    variants.pop(next(iter(variants)))
+                variants[raw.tobytes()] = pair
+            if variants_phase and not price and b[0] >= 590 and pair[1] >= .92:
+                variants = memo.setdefault(("exact", b), {})
+                if len(variants) >= 3:
                     variants.pop(next(iter(variants)))
                 variants[raw.tobytes()] = pair
             memo[b] = (raw, pair)

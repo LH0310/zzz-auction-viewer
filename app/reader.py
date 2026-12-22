@@ -34,7 +34,7 @@ from recognition import screen, cards, history_panel
 from recognition.lot import Lot
 from recognition.numbers import money, number, reference
 from decision.final import ceiling, break_even
-from decision.menu import choose, information_hint, MenuAdvice, quote_ids
+from decision.menu import choose, information_hint, MenuAdvice, quote_ids, second_purchase
 from refine import Refinement, matching_stream, suspend_grid, resume_grid
 from continuation import Continuation,describe
 from outcome import opener,Inventory
@@ -75,7 +75,8 @@ class Reader:
     self.receipt_markers=(ref(274),ref(630))
     self.receipt_titles=[matcher(s,(350,71,459,100)) for s in (274,630)]
     self.m=[matcher(sec,b)for sec,b in [(118,(465,16,516,34)),(142,(465,16,516,34)),(164,(465,16,516,34)),(240,(522,330,793,357)),(240,(322,16,380,34)),(274,(209,196,350,215)),(630,(389,382,466,404))]]
-    self.engine=RapidOCR(intra_op_num_threads=3,inter_op_num_threads=1,rec_batch_num=5)
+    threads=6 if os.name=="nt" and (os.cpu_count() or 1)>=24 else 3
+    self.engine=RapidOCR(intra_op_num_threads=threads,inter_op_num_threads=1,rec_batch_num=5)
     self.reset()
  def reset(self):
     if self.stream:self.stream.reset()
@@ -90,7 +91,7 @@ class Reader:
     self.rush_frames=[];self.rush_awards=[]
     self.lot=Lot()
     self.paid_seen=False;self.user_zero=False;self.bid_fee=None;self.fee_floor=0;self.previous_fee=None
-    self.gift_vote=None;self.gift_locked=None
+    self.gift_vote={};self.gift_locked={};self.next_extra_gift=0.
     self.last_verified=None
     self.received={};self.public_key=None;self.book=Receipts();self.reset_vote=None
     self.remielle=None
@@ -241,10 +242,14 @@ class Reader:
  def ocr(self,im,boxes):
     start=perf_counter()
     cpu=thread_time()
-    stats=self.audit.setdefault("ocr_counts",{}) if self.phase in ("buy","lot") else None
+    stats=self.audit.setdefault("ocr_counts",{}) if self.phase in ("buy","lot","gift","pub","idle") and boxes else None
     result=screen.read_regions(im,boxes,self.phase,self.memo,self.engine,stats)
     self.recognition_cpu=getattr(self,'recognition_cpu',0.)+thread_time()-cpu
-    if hasattr(self,'timing'):self.timing[0]+=perf_counter()-start
+    elapsed=perf_counter()-start
+    if hasattr(self,'timing'):self.timing[0]+=elapsed
+    if stats is not None and elapsed>=.05 and elapsed*1000>stats.get('peakMs',0):
+        stats.update(peakMs=round(elapsed*1000),peakBox=boxes[0],peakRegions=len(boxes),
+                     peakThreadMs=round((thread_time()-cpu)*1000))
     return result
 
  def expense(self,im,word):
@@ -1089,7 +1094,7 @@ class Reader:
         source=self.received.get(k)
         view['lastFact']=dict(id=k,label=txt(k),value=fact_value(k,self.facts[k]),applied=applied,
                               source=source[0] if source else None,round=source[1] if source else None)
-        if source==(self.phase,r) and self.phase in ('lot','buy'):
+        if source==(self.phase,r) and self.phase in ('lot','buy') and not view.get('secondPurchase'):
             prefix={'lot':'竞得','buy':'已购','pub':'公示'}[self.phase]
             state=' · 已纳入估值'
             if k in self.duplicates:
@@ -1238,8 +1243,19 @@ class Reader:
     self.audit['late_purchase']=k
     self.late_picture=None
 
- def continue_box(self):
-    if (not self.stream or not self.room or not self.started or not self.key or not self.p
+ def continue_box(self, *, suspended=False):
+    post=self.p
+    if suspended:
+        saved=self.suspended_grid
+        if (self.phase!='idle' or not saved or not matching_stream(self)
+            or saved[:2]!=(self.stream.match,self.continuation_scope)
+            or not self.current or self.current!=self.tiles
+            or self.audit.get('disputed_rare') or self.audit.get('picker_open')
+            or self.audit.get('verified_subset') or self.audit.get('unverified_rare')
+            or (self.hero==2 and self.skill.closed!=self.key[0])):
+            return
+        post=saved[2]
+    if (not self.stream or not self.room or not self.started or not self.key or not post
         or self.final_seen or self.collection.conflict or self.issue or self.grid_disputed
         or self.endVotes or self.reset_vote or self.done or not self.transition_until
         or time.monotonic()>self.transition_until or self.key[2]!=self.compiled_facts()
@@ -1259,14 +1275,14 @@ class Reader:
     latest=self.stream.latest
     box=latest[1] if latest and latest[0]==self.stream.epoch.value else None
     if box and box.get('progress',{}).get('reused'):box=None
-    self.box=box
-    info=valuation_view(self.p,self.tiles,hero=self.hero,phase=self.phase,facts=self.facts,
+    if not suspended:self.box=box
+    info=valuation_view(post,self.tiles,hero=self.hero,phase=self.phase,facts=self.facts,
         box=box,spent=self.spent,reference=self.ref,closed=self.key[0],identified=[],
         unverified_rare=False,reveals={})
     if box:
         info.update(q=box['q'],progress=box['progress'],ess=box['ess'],layouts=box['layouts'])
     scene_live.record(self,evidence,info)
-    self.price_axis.remember(info,box or self.p,(self.view,self.pub[2] if self.pub else None))
+    self.price_axis.remember(info,box or post,(self.view,self.pub[2] if self.pub else None))
     return info
 
  def transition_view(self,info):
@@ -1295,6 +1311,15 @@ class Reader:
         if req and self.suspended_grid:
             self.stream.request_work(self,req[3][1],req[1],None)
         return wait('等待格盘恢复 · 暂不报价')
+    if self.suspended_grid and self.p is None:
+        # A rejected scan can leave the confirmed board intact. Idle frames
+        # cannot validate it or start a new solve with a different scene.
+        # Preserve the pool until an active frame checks the full key again.
+        self.audit['grid_suspended']=True
+        info=self.continue_box(suspended=True)
+        if not info:return wait('等待格盘恢复 · 暂不报价')
+        self.audit['suspended_preview']=True
+        return dict(self.transition_view(info),reason='上次确认的格盘 · 等待复核，暂不操作')
     if self.late_picture and self.hero!=2 and now-self.late_picture[-1]<=7:
         # The grid can remain visible behind the countdown. Only revisit
         # existing candidate outlines under repeated matching live pixels.
@@ -1319,37 +1344,61 @@ class Reader:
     if not info.get('q'):return wait('复核新线索 · 暂不报价')
     return self.transition_view(info)
 
- def read_gift(self,im,answer):
+ def read_gift(self,im,answer,extras=()):
     r=self.lastRound
-    k,v=answer
     self.phase='gift'
     self.lastkey=None;self.last_ref=None
-    self.audit.update(round=r,gift_candidate=k)
-    vote=(r,k,v)
-    now=time.monotonic()
-    if self.gift_locked and self.gift_locked!=vote:
-        return wait('抢拍赠礼读数冲突，保留已确认线索')
-    prev=self.gift_vote
-    self.gift_vote=(vote,now)
+    self.audit.update(round=r,gift_candidate=answer[0])
     source=('gift',r)
-    if v is not None:
-        if not prev or prev[0]!=vote or now-prev[1]>2.5:
-            self.pending.pop((*source,k),None)
-        self.record(k,v,source)
-    if not prev or prev[0]!=vote or now-prev[1]>2.5:
-        return wait('正在复核抢拍获赠线索')
-    if v is not None and self.facts.get(k)!=v:
-        return wait('抢拍赠礼数值待核对')
-    self.gift_locked=vote
+    limit=3 if self.hero==11 else 1
+    now=time.monotonic()
+    probe=self.audit.setdefault('giftProbe',{})
+    if limit>1:probe['expected']=limit
+    candidates={}
+    conflicts=set()
+    for k,v in (answer,*extras):
+        if k not in CARDS or (CARDS[k]['f']==8 and v is None):continue
+        if candidates.setdefault(k,v)!=v:conflicts.add(k)
+    for k,v in candidates.items():
+        vote=(r,k,v)
+        if k in conflicts or (k in self.gift_locked and self.gift_locked[k]!=vote):
+            conflicts.add(k)
+            self.gift_vote.pop(k,None)
+            continue
+        if k in self.gift_locked:continue
+        if len(self.gift_locked)>=limit:
+            conflicts.add(k)
+            continue
+        prev=self.gift_vote.get(k)
+        self.gift_vote[k]=(vote,now)
+        repeat=prev and prev[0]==vote and now-prev[1]<=2.5
+        if v is not None:
+            if not repeat:self.pending.pop((*source,k),None)
+            self.record(k,v,source)
+        if not repeat:continue
+        if v is not None and self.facts.get(k)!=v:
+            conflicts.add(k)
+            continue
+        self.gift_locked[k]=vote
+        self.book.entries.setdefault((*source,k),dict(id=k,source='gift',round=r,slot=0))
+    if conflicts:
+        probe['conflicts']=sorted(conflicts)
+        if limit==1:return wait('抢拍赠礼读数冲突，保留已确认线索')
+    if not self.gift_locked:return wait('正在复核抢拍获赠线索')
     self.transition_until=now+30
-    self.book.entries.setdefault((*source,k),dict(id=k,source='gift',round=r,slot=0))
-    card=dict(id=k,given=True,price=None,source='gift',sourceRound=r)
-    if v is not None:card.update(amount=v,amountStatus='read')
-    self.audit['offers']=[card]
+    offers=[]
+    for _,k,v in self.gift_locked.values():
+        card=dict(id=k,given=True,price=None,source='gift',sourceRound=r)
+        if v is not None:card.update(amount=v,amountStatus='read')
+        offers.append(card)
+    self.audit['offers']=offers
+    probe['status']='confirmed' if len(offers)==limit else 'partial'
+    if limit>1:probe['confirmedCards']=list(self.gift_locked)
     self.prepare(im,r)
     info=self.update(im)
     info.update(round=r,phase='gift')
-    label='抢拍获赠 · '+txt(k)
+    prefix=f'抢拍获赠 {len(offers)}/{limit}' if limit>1 else '抢拍获赠'
+    label=prefix+' · '+txt(k)
     if v is not None:label+=' '+fact_value(k,v)
     return out('read',label,self.issue or '正在核对格盘和估值',**info)
 
@@ -1455,7 +1504,7 @@ class Reader:
     self.endVotes=0;self.receipt=None
     # The private gift has no normal round header. Read only in an
     # established match before final bidding and never reuse an action.
-    if phase not in ("idle","buy","pub","lot"):self.gift_vote=None
+    if phase not in ("idle","buy","pub","lot"):self.gift_vote.clear()
     if phase in ('buy','pub','lot'):self.transition_until=time.monotonic()+30
     elif phase in ('settle','bid'):self.transition_until=None
     if (phase in ("idle","buy","pub","lot") and self.started and self.room
@@ -1464,12 +1513,21 @@ class Reader:
         probe={"phase":phase}
         self.audit["giftProbe"]=probe
         answer=cards.rush_gift(im,self.ocr,probe)
+        extras=()
+        if self.hero==11 and (answer or probe.get('status')=='unread_answer'):
+            # A verified private title belongs to every line. A wrapped or
+            # unreadable primary answer must not suppress the other two.
+            probe['expected']=3
+            if len(self.gift_locked)<3 and time.monotonic()>=self.next_extra_gift:
+                extras=cards.extra_gifts(im,self.ocr)
+                self.next_extra_gift=time.monotonic()+.25
+                if extras:probe['extraCandidates']=[k for k,_ in extras]
+            if not answer and extras:
+                answer,*extras=extras
         if answer:
             probe.update(status="candidate",card=answer[0])
-            result=self.read_gift(im,answer)
-            if self.gift_locked==(self.lastRound,*answer):probe["status"]="confirmed"
-            return result
-    if phase!="idle":self.gift_vote=None
+            return self.read_gift(im,answer,extras)
+    if phase!="idle":self.gift_vote.clear()
     if phase=='idle':
         bridge=self.bridge(im,time.monotonic())
         if bridge:return bridge
@@ -1568,6 +1626,8 @@ class Reader:
     if (not self.hero and self.role=='auto' and r==1 and phase=='buy'
         and len(self.current)>6 and time.monotonic()-self.opening_at<1.3):
         return wait('等待首轮角色技能显示')
+    second=second_purchase(self,r,rows,current_fee)
+    if second:self.audit['second_purchase']=True
     info=self.update(im);info['round']=r
     if self.issue and not (phase=='buy' and self.issue==SPARSE):return out('wait','暂停建议',self.issue,**info)
     if phase=='buy' and self.rush_vote and not self.rush_confirmed:
@@ -1576,7 +1636,10 @@ class Reader:
         k=offers[0]['id'] if offers[0].get('source')=='pub' else None
         return out('read','查看公共线索',txt(k) if k else '等待本轮公示翻牌',**info)
     collected=next((k for (src,rd,k) in reversed(self.book.entries) if (src,rd)==(phase,r)),None)
-    if collected or any(g for _,_,g in rows) or (phase=='buy' and re.search('已购[12]',bought[0])):
+    if second and self.p and info.get('q') and not self.issue and (
+            collected not in self.facts or represented(collected,self.p.get('seen',()),self)):
+        info['secondPurchase']=True
+    elif collected or any(g for _,_,g in rows) or (phase=='buy' and re.search('已购[12]',bought[0])):
         obtained=next((c['id'] for c in offers if c.get('source')==phase),collected)
         if not obtained and any(c.get('source') for c in offers):
             return out('read','等候本轮线索','上一阶段卡片正在退场',**info)
@@ -1615,20 +1678,21 @@ class Reader:
         info['menuElapsed']=int(now-self.menu_clock[3])
     return self.choose(phase,r,rows,info)
  def choose(self,phase,r,rows,info):
+    actionable=info.get('secondPurchase') or not any(given for _,_,given in rows)
     if (self.p and (self.p.get("cellPrice") or {}).get("exact")
-        and not any(given for _,_,given in rows) and not self.audit.get("lot_lock")
+        and actionable and not self.audit.get("lot_lock")
         and not self.audit.get("lot_pending")):
         return out("pass","整箱价值已确定","无需再买线索",exactValue=True,**info)
     active=(r,quote_ids(phase,rows,self.tiles),self.reach,self.spent or 0,phase)
     ready=(self.box and self.box.get('_purchase',(None,))[0]==active
-           and not any(given for _,_,given in rows))
+           and actionable)
     if (phase=='buy' or (phase=='lot' and self.refiner.menu)) and self.refiner.pending(self.key) and not ready:
         locked=self.audit.get('lot_lock') or self.audit.get('lot_pending')
         if locked:
             return out('read',f'第 {locked} 张 · 竞价中','等待确认，勿重复出价或切换',
                        lotPending=locked,refining=True,**info)
         quick=self.refiner.preview(self.key,active)
-        if quick and not any(given for _,_,given in rows):
+        if quick and actionable:
             label='初算' if not quick['batches'] else str(quick['batches'])+' 批'
             quick=dict(quick, sparse=[i for i,(k,_,_) in enumerate(rows)
                        if k in active[1] and quick['caps'][active[1].index(k)] is None])
@@ -1643,14 +1707,15 @@ class Reader:
                 hint=(f'第 {-neg_slot} 张暂优' if gain>0 else '暂未见正收益')+' · 仍在复核'
             return out('read',label+' · 线索参考值',hint,
                        quickQuote=quick,refining=True,**info)
-        return out('read','复算线索价值','正在核对三张卡的收益，稍后给出购买建议',refining=True,**info)
+        note='正在核对剩余两张卡的收益' if info.get('secondPurchase') else '正在核对三张卡的收益，稍后给出购买建议'
+        return out('read','复算线索价值',note,refining=True,**info)
     post=self.p
     if post is not None:
         post["_menuPhase"]=phase
     if self.box and self.box.get("_purchase"):
         post=dict(post,_purchase=self.box["_purchase"])
     view=choose(self.bank,post,phase,r,rows,self.reach,self.spent or 0,info,self.tiles)
-    if self.stream and not any(g for _,_,g in rows):
+    if self.stream and actionable:
         self.menu_advice.apply(view,(self.key,phase,r,self.reach,self.spent),time.monotonic())
     if phase=='lot':
         return self.lot.publish(view,self.audit)

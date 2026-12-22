@@ -2,7 +2,9 @@
 
 from collections import defaultdict
 from typing import NamedTuple
-from game_rules import CARDS, CATS, GRADES
+from game_rules import CARDS, CATS, GRADES, ITEMS
+
+_PICTURE_SHAPES = {(q,c,w,h) for q,c,w,h,_ in ITEMS}
 
 
 class Reveal(NamedTuple):
@@ -377,6 +379,8 @@ class CompleteReveals:
             if k in (5001, 5002, 5004):
                 # The two matching OCR reads are stronger than a diff of
                 # icons, which can include an old item identified late.
+                if entry.get("pictureIncomplete"):
+                    continue
                 if "namedCategories" in entry:
                     names = set(entry["namedCategories"])
                 elif k == 5004 and "pictureCategory" in entry:
@@ -394,6 +398,11 @@ class CompleteReveals:
             self.last = raw
             if keys and identity is not None and identity.locked:
                 raw = identity.apply(raw)[0]
+            for entry in entries.values():
+                scope = entry.get("pictureScope")
+                if scope and not entry.get("pictureIncomplete") and entry.get("pictureCategory") in CATS:
+                    raw = [dict(t,c=entry["pictureCategory"]) if not t.get("c") and
+                           tuple(t.get(k) for k in ("x","y","w","h","q")) in scope else t for t in raw]
         for k in set(self.proved) | set(self.pending) | keys:
             group = self.group(k, tiles) if k in keys else ()
             if self.proved.get(k) != group:
@@ -437,6 +446,49 @@ def clear_inferred(reader):
             reader.facts.pop(k, None)
 
 
+def picture_scope(reader, tiles, raw, entry, clean):
+    """First public picture on a previously blank board. Confirm the
+    category separately from the item identity on two fresh observations."""
+    name = entry.get("pictureCategory")
+    if name not in CATS or reader.hero != 11:
+        return
+    def shape(t):
+        return tuple(t.get(k) for k in ("x", "y", "w", "h", "q"))
+
+    audit = reader.audit
+    if (reader.epoch == ("pub", 1) and reader.clue == 5004 and clean
+            and not reader.phase_base and tiles and raw is not None
+            and all(k in CARDS and CARDS[k]["f"] == 8 for src, rd, k in reader.book.entries
+                    if src == "buy" and rd == 1)):
+        shapes = frozenset(map(shape, tiles))
+        if not entry.get("pictureScope") or len(shapes) > len(entry["pictureScope"]):
+            entry["pictureIncomplete"] = True
+            entry["pictureMinimum"] = max(entry.get("pictureMinimum", 0), len(shapes))
+        if (raw is not reader.complete.last and audit.get("picture_category") == name
+                and (audit.get("visible_pictures") or {}).get("candidates") == len(tiles)
+                and len(shapes) == len(tiles) and frozenset(map(shape, raw)) == shapes
+                and all(not t.get("c") or t["c"] == name for t in tiles)
+                and any(t.get("c") == name for t in tiles)
+                and all((grade,name,width,height) in _PICTURE_SHAPES
+                        for _,_,width,height,grade in shapes)):
+            if frozenset(entry.get("pictureVote", ())) == shapes:
+                entry["pictureScope"] = tuple(sorted(shapes))
+            entry["pictureVote"] = tuple(sorted(shapes))
+    scope = entry.get("pictureScope")
+    if not scope:
+        return
+    matched = [t for t in tiles if shape(t) in scope]
+    if (len(matched) != len(scope) or any(t.get("c") not in (None,name) for t in matched)
+            or any(t.get("c") == name and shape(t) not in scope for t in tiles)):
+        entry["pictureIncomplete"] = True
+        return
+    def tag(t):
+        return dict(t,c=name) if not t.get("c") and shape(t) in scope else t
+    tiles[:] = [tag(t) for t in tiles]
+    entry["pictureIncomplete"] = len(scope) < entry.get("pictureMinimum", 0)
+    audit["picture_scope_count"] = len(scope)
+
+
 def apply_reveals(reader, tiles, reveal):
     tracker = reader.complete
     audit = reader.audit
@@ -454,6 +506,8 @@ def apply_reveals(reader, tiles, reveal):
         name = audit["picture_category"]
         if entry.setdefault("pictureCategory", name) != name:
             entry["pictureCategory"] = None
+    if ("pub", 1, 5004) in entries and reader.hero == 11:
+        picture_scope(reader, tiles, raw, entries["pub", 1, 5004], clean)
     tracker.observe(entries, tiles, raw, clean, getattr(reader, "identity", None))
     if clean:
         # Whole-quality points alone cannot distinguish a missed point

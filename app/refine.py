@@ -268,7 +268,8 @@ class Refinement:
         ids = tuple(k for k, _, _ in rows)
         menu = None
         if (reader.phase in ("buy","lot") and len(ids) == len(set(ids)) == 3
-                and all(k in CARDS for k in ids) and not any(c.get("given") for c in offers)):
+                and all(k in CARDS for k in ids)
+                and (not any(c.get("given") for c in offers) or reader.audit.get("second_purchase"))):
             # Price is paid only after winning. Competitor raises cannot
             # change the value of a clue or restart a pending sample.
             menu = (reader.lastRound, quote_ids(reader.phase, rows, reader.tiles), reader.reach, reader.spent or 0, reader.phase)

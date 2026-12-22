@@ -24,7 +24,7 @@ MIB = 1024**2
 PER_MATCH = 256 * MIB
 TOTAL = 8192 * MIB
 RESERVE = 4096 * MIB
-CRITICAL = {"quote_lost", "sampling_reset", "bid_grid", "exception", "settlement"}
+CRITICAL = {"quote_lost", "sampling_reset", "bid_grid", "exception", "settlement", "gift_start", "gift_stable", "second_buy"}
 IMPORTANT = {"history_page", "clue_conflict", "search", "no_quote", "partial_reveal"}
 
 
@@ -78,6 +78,7 @@ def fields(reader):
             for t in reader.current
         ],
         "categoryCounts": audit.get("skill_counts"),
+        "giftCards": list((audit.get("giftProbe") or {}).get("confirmedCards") or ()),
         "pointCategories": audit.get("point_categories"),
         "history": audit.get("historyPanel"),
         "historyRows": sorted(reader.history.previous, key=str)
@@ -158,11 +159,66 @@ class Recorder:
         self.saved = self.dropped = self.missing = 0
         self.error = None
         self.busy = self.quota_skips = 0
+        self.free = None
+        self.next_probe = 0
+        self.probe = None
+        self.limit_reason = None
         self.quote = None
         self.followup = False
         self.last = {}
         self.waiting = None
         self.since = 0
+
+    @property
+    def can_capture(self):
+        return self.active and self.limit_reason not in ("disk", "archive")
+
+    def check_storage(self, now):
+        """Schedule on the PNG worker, never stat a volume on the capture thread."""
+        if not self.active or now < self.next_probe or (self.probe and not self.probe.done()):
+            return
+        self.next_probe = now + 15
+        self.probe = self.pool.submit(self._probe)
+
+    def _probe(self):
+        try:
+            folder = self.root
+            while not folder.exists() and folder != folder.parent:
+                folder = folder.parent
+            self.free = shutil.disk_usage(folder).free
+            if self.free <= RESERVE:
+                self.limit_reason = "disk"
+                return
+            if self.limit_reason in ("disk", "archive"):
+                # The user may have offloaded old captures while we were paused.
+                self.total = self._archive_size()
+                self.limit_reason = "archive" if self.total >= TOTAL else None
+                if not self.limit_reason and self.error == "QuotaExceeded":
+                    self.error = None
+            if self.error == "StorageProbeError":
+                self.error = None
+        except (OSError, ValueError):
+            self.error = "StorageProbeError"
+
+    def _archive_size(self):
+        if _linked(self.root):
+            raise ValueError("linked archive")
+        return sum(p.stat().st_size for p in self.root.glob("*/*/*") if p.is_file())
+
+    def warning(self):
+        if not self.active:
+            return None
+        if self.limit_reason == "disk":
+            return "磁盘不足", "原图暂停 · 请留足 4 GiB"
+        if self.limit_reason == "archive":
+            return "存档已满", "原图暂停 · 存档达 8 GiB"
+        if self.limit_reason == "match" and self.writer_game == self.game:
+            return "本局限额", "本局部分原图未保存"
+        if self.error and self.error != "QuotaExceeded":
+            return "存图失败", "原图保存失败 · 请检查磁盘"
+        if self.free is not None and self.free < RESERVE + PER_MATCH:
+            return "空间偏低", "剩余空间偏低 · 请清理磁盘"
+        return None
 
     def status(self):
         return {
@@ -173,6 +229,10 @@ class Recorder:
             "error": self.error,
             "busy": self.busy,
             "quotaSkipped": self.quota_skips,
+            "limit": self.limit_reason,
+            "freeMiB": self.free // MIB if self.free is not None else None,
+            "reserveMiB": RESERVE // MIB,
+            "capturing": self.can_capture,
         }
 
     def reset(self):
@@ -217,6 +277,7 @@ class Recorder:
         except Exception as exc:  # noqa: BLE001 - isolate each incident
             self.error = type(exc).__name__
             if isinstance(exc, QuotaExceeded):
+                self.limit_reason = str(exc)
                 self.quota_skips += 1
             self.dropped += 1
 
@@ -226,7 +287,12 @@ class Recorder:
             self.game = log.id
         if not self.game or not GAME.fullmatch(self.game):
             return
-        if phase == "idle" and reader.phase == "gift":
+        if not self.can_capture:
+            self._flush()
+            self.previous.clear()
+            return
+        private = reader.phase == "gift" or (reader.audit.get("giftProbe") or {}).get("expected") == 3
+        if private and phase in ("idle", "buy", "pub", "lot"):
             phase = "gift"
         if phase not in PHASES:
             self._flush()
@@ -240,6 +306,16 @@ class Recorder:
         self._flush(frame)
         flags = list(reasons(phase, reader, out))
         key = (reader.lastRound, phase)
+        if reader.hero == 11:
+            if phase == "gift":
+                start = self.last.get((*key, "gift_start"))
+                if start is None:
+                    flags.append("gift_start")
+                elif stamp - start >= 1.5 and (*key, "gift_stable") not in self.last:
+                    flags.append("gift_stable")
+            if (phase == "buy" and reader.lastRound == 1 and (*key, "second_buy") not in self.last
+                    and sum(bool(c.get("given")) for c in reader.audit.get("offers") or ()) >= 2):
+                flags.append("second_buy")
         if phase == "bid":
             batches = (out.get("progress") or {}).get("batches")
             previous = self.quote
@@ -324,22 +400,20 @@ class Recorder:
                 raise ValueError("linked archive")
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             if self.total is None:
-                self.total = sum(
-                    p.stat().st_size for p in self.root.glob("*/*/*") if p.is_file()
-                )
+                self.total = self._archive_size()
             if self.writer_game != game:
                 self.writer_game = game
                 self.used = sum(
                     p.stat().st_size for p in folder.glob("*/*") if p.is_file()
                 )
             budget = quota(meta["reasons"])
-            limit = min(
-                budget - self.used,
-                TOTAL - self.total,
-                shutil.disk_usage(folder).free - RESERVE,
-            )
+            self.free = shutil.disk_usage(folder).free
+            limits = {"match": budget - self.used, "archive": TOTAL - self.total,
+                      "disk": self.free - RESERVE}
+            reason = min(limits, key=limits.get)
+            limit = limits[reason]
             if limit <= 0:
-                raise QuotaExceeded("quota")
+                raise QuotaExceeded(reason)
             dest = folder / f"{meta['seq']:07d}"
             with tempfile.TemporaryDirectory(dir=folder) as tmp:
                 stage = Path(tmp)
@@ -361,17 +435,19 @@ class Recorder:
                         raise ValueError("PNG")
                     size += buf.nbytes
                     if size > limit:
-                        raise QuotaExceeded("quota")
+                        raise QuotaExceeded(reason)
                     (stage / name).write_bytes(buf)
                 if dest.exists():
                     raise FileExistsError
                 stage.rename(dest)
             self.total += size
             self.used += size
+            self.limit_reason = None
             self.saved += 1
             self.error = None
         except Exception as exc:  # noqa: BLE001 - isolate each incident
             self.error = type(exc).__name__
             if isinstance(exc, QuotaExceeded):
+                self.limit_reason = str(exc)
                 self.quota_skips += 1
             self.dropped += 1

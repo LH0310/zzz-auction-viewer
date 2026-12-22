@@ -78,7 +78,54 @@ def test_options():
     assert not run(10,phase="lot").get("buyOptions")
 
 
+def test_second_purchase():
+    from reader import Reader
+    from decision.menu import second_purchase, quote_ids
+    from refine import Refinement
+    from game_rules import WEALTHY
+    from receipts import Receipts
+
+    # First-round S-area receipt. The other offers remain in slots 2 and 3.
+    rows=[(8104,None,True), (2205,6000,False), (2601,6000,False)]
+    book=Receipts()
+    r=SimpleNamespace(phase="buy",lastRound=1,hero=11,rules=WEALTHY,book=book,
+                      facts={8104:35},grid_disputed=False,issue=None,tiles=[],audit={},
+                      reach=(1.,.6,.7),spent=6000,bank=None,key=("test",),stream=True,
+                      menu_advice=MenuAdvice(),room=True,duplicates=set(),
+                      received={8104:("buy",1)},refiner=Refinement())
+    assert not second_purchase(r,1,rows,6000)
+    book.confirm(("buy",1),8104,35)
+    assert second_purchase(r,1,rows,6000)
+    assert not second_purchase(r,2,rows,6000)
+    assert not second_purchase(r,1,rows,None)
+    assert not second_purchase(r,1,rows,12000)
+    assert not second_purchase(r,1,rows[:2]+[(2601,None,True)],6000)
+    assert not second_purchase(r,1,rows[:2]+[(2601,None,False)],6000)
+    r.hero=3
+    assert not second_purchase(r,1,rows,6000)
+    r.hero=11
+    r.audit=dict(second_purchase=True,offers=[dict(id=k,price=p,given=g) for k,p,g in rows])
+    assert quote_ids("buy",rows)==(2205,2601)
+    r.p=dict(seen=[8104],ess=200,layouts=100)
+    r.issue="hold"
+    r.refiner.poll(r,r.p,r.key,None)
+    r.issue=None
+    assert r.refiner.menu==(1,(2205,2601),r.reach,6000,"buy")
+    prices={k:(v,"test",None,[v]*6) for k,v in ((2205,500),(2601,12500))}
+    r.box=dict(_purchase=(r.refiner.menu,prices))
+    info=dict(phase="buy",round=1,secondPurchase=True,menuSeconds=10,q=[1,2,3,4])
+    view=Reader.explain(r,Reader.choose(r,"buy",1,rows,info))
+    assert view["mode"]=="go" and view["slot"]==3
+    assert view["cards"][0]["purchased"] and view["cards"][2]["gain"]==6500
+    assert view["lastFact"]["applied"] and "第 3 张" in view["title"]
+    book.entries["buy",1,2601]=dict(count=1)
+    assert not second_purchase(r,1,rows,6000)
+    del book.entries["buy",1,8104]
+    assert second_purchase(r,1,[(8104,6000,False),rows[1],(2601,None,True)],6000)
+
+
 if __name__=="__main__":
+    test_second_purchase()
     test_hands()
     test_options()
     print("PASS exact opening draws, independent confirmation, slots and single cue")
