@@ -549,7 +549,8 @@ def suspend_grid(reader):
     """Keep a verified joint solve privately until the visible key is checked."""
     if reader.grid_disputed:
         reader.suspended_grid = None
-    elif reader.p and reader.tiles and not reader.current and matching_stream(reader):
+    elif (reader.p and reader.tiles and matching_stream(reader)
+          and (not reader.current or reader.audit.get("unstable_grid"))):
         reader.suspended_grid = (reader.stream.match, reader.continuation_scope, reader.p)
     reader.p = reader.box = None
 

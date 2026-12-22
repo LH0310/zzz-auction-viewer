@@ -393,9 +393,12 @@ class Support:
                 return
             try:
                 from .service import Evidence
-                categories = Evidence.reveal_from_key(token[1]).explicit
-                paths = witnesses(layout,tiles,facts,closed,categories=categories,
+                reveal = Evidence.reveal_from_key(token[1])
+                paths = witnesses(layout,tiles,facts,closed,categories=reveal.explicit,
                                   cancelled=lambda:self.result is not ticket)
+                if paths and reveal.counts:
+                    paths = [row for row in paths if all(
+                        sum(ITEMS[i][1] == cat for _,i in row) == n for cat,n in reveal.counts)]
                 if paths and self.result is ticket:
                     amounts = sorted(sum(ITEMS[i][-1] for _,i in row) for row in paths)
                     if amounts[0]>=summary['floor']:

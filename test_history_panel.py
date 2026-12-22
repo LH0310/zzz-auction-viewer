@@ -150,7 +150,57 @@ def test_async_history():
         assert panel.poll(frame,{})==rows and submit.call_count==4
 
 
+def test_ellen():
+    from game_rules import CATS, WEALTHY
+    from selection_evidence import Reveal, apply_reveals
+    from valuation.service import Evidence, supported
+    from valuation.bank import Bank
+    cat, public = "收藏纪念", "战术装备"
+    def pair(head, tail):
+        return history_panel.parse((head,.91),(tail,.92))
+    count = pair("收藏纪念类藏品的总数量为7件。","藏品的总数量为7件。")
+    assert count == ("count", cat, 7)
+    assert not pair("收藏纪念类藏品的总数量为7件。","藏品的总数量为1件。")
+    assert not pair("收藏纪念类藏品的总数量为?件。","藏品的总数量为7件。")
+    outline = pair("显示收藏纪念类藏品的轮廓。","念类藏品的轮廓。")
+    graded = pair("显示收藏纪念类藏品的品质与品类信息。","念类藏品的品质与品类信息。")
+    public_line = "已揭示战术装备品类下全部藏品的品质与品类"
+    listed = pair("公共线索："+public_line,public_line)
+    assert (outline,graded,listed) == (("outline",cat,None),("graded",cat,None),("listed",public,None))
+    r=Reader()
+    r.room=True
+    r.hero=3
+    rows=[count,outline,graded,listed]
+    r.history.observe(r,rows)
+    assert not r.history.counts
+    r.history.observe(r,rows)
+    assert r.history.counts == {cat:7}
+    assert not r.book.entries and r.history.skills == {public}
+    first=apply_reveals(r,[],Reveal())
+    e=Evidence.capture("",[],{},(0,0.),reveal=first)
+    assert Evidence.reveal_from_key(e.key)==first==Reveal.recorded(dict(hero=3,**first.fields()))
+    b=Bank(room=WEALTHY.name)
+    p=e.estimate(b,[],None,896,recover=False)
+    assert supported(p) and not hasattr(b,"category_counts")
+    assert ((p["source"].c[p["w"]>0]==CATS.index(cat)+1).sum(1)==7).all()
+    r.disclosures.listed.update(r.history.skills)
+    tiles=[dict(x=9,y=0,q="S",c=public),dict(x=11,y=0,q="Z",c=public)]
+    r.audit["candidate_grid"]=tiles
+    assert not apply_reveals(r,tiles,Reveal()).categories
+    assert not apply_reveals(r,tiles,Reveal()).categories
+    r.audit["candidate_grid"]=tiles.copy()
+    proved=apply_reveals(r,tiles,Reveal())
+    assert proved.points == proved.explicit == (public,)
+    assert Evidence.capture("",tiles,{},(0,0.),reveal=proved).reveal == proved
+    assert Reveal.recorded(dict(hero=3,**proved.fields()))==proved
+    r.audit["candidate_grid"]=tiles[:1]
+    assert not apply_reveals(r,tiles[:1],Reveal()).categories
+    r.reset()
+    assert not r.history.counts and not r.disclosures.listed
+
+
 if __name__=="__main__":
+    test_ellen()
     test_async_history()
     test_record()
     test_retry()

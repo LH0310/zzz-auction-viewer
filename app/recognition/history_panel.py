@@ -60,10 +60,40 @@ def identify(text):
     return k, amount
 
 
+def agent_row(text):
+    # Agent portrait rows lack the source prefix. Require the full category
+    # name and an exact answer, then independently check the suffix crop.
+    for cat in CATS:
+        prefix = cat+"类藏品的总数量为"
+        if text.startswith(prefix):
+            match = re.fullmatch(r"(0|[1-9][0-9]{0,2})件[。.]?", text[len(prefix):])
+            if match and int(match[1]) <= 120:
+                return ("count", cat, int(match[1]))
+        if text.rstrip("。.") == "显示"+cat+"类藏品的轮廓":
+            return ("outline", cat, None)
+        if text.rstrip("。.") == "显示"+cat+"类藏品的品质与品类信息":
+            return ("graded", cat, None)
+
+
 def parse(whole, detail):
     if whole[1] < .79 or detail[1] < .79:
         return None
     line = re.sub(r"\s", "", whole[0])
+    detail_text = re.sub(r"\s","",detail[0])
+    agent = agent_row(line)
+    if agent:
+        # Body crop starts partway through the source-less row. A truncated
+        # number or a different category must not count as a second reading.
+        suffix = detail_text.rstrip("。.")
+        if "藏品的" in suffix and line.rstrip("。.").endswith(suffix):
+            return agent
+        return None
+    if line.startswith("公共线索"):
+        answer = line[4:].lstrip(":：")
+        for cat in CATS:
+            phrase = "已揭示"+cat+"品类下全部藏品的品质与品类"
+            if answer.rstrip("。.") in (phrase,phrase+"信息") and answer == detail_text:
+                return ("listed",cat,None)
     if line.startswith("已揭示"):
         # This row is a hero disclosure, not a purchase or random draw.
         name = next((c for c in CATS if line.startswith("已揭示"+c+"品类")), None)
@@ -90,7 +120,15 @@ def scan(im, read):
     result = []
     for i, y in enumerate(lines):
         full, body = words[i*2:i*2+2]
+        if i and y-lines[i-1] < 23:
+            continue
         if i+1 < len(lines) and lines[i+1]-y < 23:
+            # Both crops can already establish the complete scope before
+            # the two-character continuation, whose crop is mostly blank.
+            heading = parse(full,body)
+            if heading and heading[0] == "listed":
+                result.append(heading)
+                continue
             # Wrapped answers have no second source label. Re-read the
             # continuation without removing the prefix column.
             cy = lines[i+1]
@@ -110,7 +148,11 @@ def scan(im, read):
             if entry:
                 line = re.sub(r"\s","",full[0])
                 source = SOURCES.get(line[:4])
-                if full[1] >= .79 and source and source != entry[0]:
+                if entry[0] in ("count","outline","graded","listed"):
+                    prior_agent = agent_row(line)
+                    if full[1] >= .79 and prior_agent and prior_agent != entry:
+                        entry = None
+                elif full[1] >= .79 and source and source != entry[0]:
                     entry = None
                 elif entry[0] != "skill":
                     for text, confidence in ((line[4:].lstrip(":："),full[1]),body):
@@ -155,6 +197,9 @@ class History:
         self.previous = set()
         self.confirmed = set()
         self.skills = set()
+        self.counts = {}
+        self.outlines = set()
+        self.graded = set()
         self.open = False
         self.pending = None
         self.sample = None
@@ -227,6 +272,22 @@ class History:
         self.open = True
         audit = dict(rows=len(entries), stable=len(stable), recovered=[], conflicts=[])
         for src, k, amount in sorted(stable):
+            if src == "listed":
+                self.skills.add(k)
+                continue
+            if src in ("count", "outline", "graded"):
+                if reader.hero == 3:
+                    if src == "count":
+                        if k in self.counts and self.counts[k] != amount:
+                            audit["conflicts"].append(k)
+                        elif k not in self.counts:
+                            self.counts[k] = amount
+                            audit["skillCount"] = [k,amount]
+                    elif src == "outline":
+                        self.outlines.add(k)
+                    else:
+                        self.graded.add(k)
+                continue
             if src == "skill":
                 if reader.hero == 5:
                     self.skills.add(k)
@@ -252,5 +313,8 @@ class History:
 
     def labels(self, book, name, format_value):
         acquired = {(p, k) for p, _, k in book.entries}
-        return ["记录 · "+name(k)+(" "+format_value(k,v) if v is not None else "")
+        skills = [f"技能 · {c} {n} 件" for c,n in sorted(self.counts.items())]
+        skills.extend("技能 · "+c+"轮廓" for c in sorted(self.outlines))
+        skills.extend("技能 · "+c+"品质与品类" for c in sorted(self.graded))
+        return skills + ["记录 · "+name(k)+(" "+format_value(k,v) if v is not None else "")
                 for p,k,v in sorted(self.confirmed) if (p,k) not in acquired]

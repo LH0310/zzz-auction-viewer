@@ -509,8 +509,9 @@ def detailed_icon(grid, t):
                        (16,16),interpolation=cv.INTER_AREA)
              for s in range(19,38) for i in np.arange(-2,2.1,.5)
              for j in np.arange(-2,2.1,.5)]
-    votes = [best_score((encode(crops) @ templates().T).max(0))
-             for encode,templates in ((embedding,atlas),(feature,refs))]
+    scores = [(encode(crops) @ templates().T).max(0)
+              for encode,templates in ((embedding,atlas),(feature,refs))]
+    votes = [best_score(row) for row in scores]
     j = votes[0][0]
     if votes[1][0] != j:
         return
@@ -521,6 +522,8 @@ def detailed_icon(grid, t):
     gap = min(v[2] for v in votes)
     if low >= .70 and max(v[1] for v in votes) >= .75 and gap >= .16:
         return j,low,gap
+    from recognition.pictures import paired_pose
+    return paired_pose(grid[y*30:(y+h)*30,x*30:(x+w)*30],t,j,scores)
 
 
 from recognition.pictures import inspect_pictures, PictureReview

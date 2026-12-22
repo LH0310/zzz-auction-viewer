@@ -109,7 +109,42 @@ def test_exception():
         assert event["seq"] == 1 and "exception" in event["reasons"]
 
 
+def test_bid_reserve():
+    reader = Reader()
+    reader.lastRound = 4
+    log = SimpleNamespace(id="20261222-112233-12abcd34", seq=0, tick=0)
+    im = np.zeros((480, 852, 3), np.uint8)
+    with TemporaryDirectory() as tmp:
+        rec = ff.Recorder(tmp, True)
+        rec.writer_game = log.id
+        rec.used = ff.quota(["history_page"])
+
+        def frame(phase, cap=None, n=None):
+            view = {
+                "cap": cap,
+                "progress": {"batches": n},
+                "q": [1] if cap is not None else None,
+            }
+            rec.observe(log, reader, view, phase, im, im, log.seq * 0.1, {})
+            log.seq += 1
+
+        frame("history")
+        frame("bid", 11600000, 49)
+        frame("bid")
+        frame("bid", 12100000, 0)
+        rec.close()
+        assert rec.saved == 2 and rec.quota_skips == 1, rec.status()
+        loss, reset = [
+            json.loads(f.read_bytes()) for f in sorted(rec.root.rglob("event.json"))
+        ]
+        assert (
+            "quote_lost" in loss["reasons"] and loss["previousQuote"]["batches"] == 49
+        )
+        assert "sampling_reset" in reset["reasons"] and reset["quote"]["batches"] == 0
+
+
 if __name__ == "__main__":
+    test_bid_reserve()
     test_archive()
     test_exception()
     print("PASS failure recording and original-pixel replay")

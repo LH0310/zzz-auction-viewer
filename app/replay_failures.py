@@ -49,7 +49,7 @@ def replay(event, *, original=False):
         im = image(path.parent / f"{seq:07d}.png")
         if im.shape != (480, 852, 3):
             raise ValueError("识别输入尺寸异常")
-        if seq == meta["seq"] and original:
+        if seq == meta["seq"] and original and meta.get("original") is not None:
             client = image(path.parent / "original.png")
             if list(client.shape[:2]) != meta["original"]:
                 raise ValueError("原图尺寸异常")
@@ -70,6 +70,7 @@ def replay(event, *, original=False):
         "recordedBuild": meta["build"],
         "replayed": identity(),
         "inputMatches": match,
+        "originalMissing": meta.get("original") is None,
         "recorded": meta["observed"],
         "reads": records,
     }

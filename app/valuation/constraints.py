@@ -160,7 +160,17 @@ class Plan:
                 elif categories and t.get("c") in categories:
                     # Equal totals alone would allow a replacement elsewhere.
                     code = CATS.index(t["c"]) + 1
-                    weights *= ((at == t["x"] + 12*t["y"]) & (bank.c == code)).any(1)
+                    if t.get("w") and not t.get("dashed"):
+                        weights *= ((at == t["x"] + 12*t["y"]) & (bank.c == code)).any(1)
+                    else:
+                        # A marker can occupy any cell within the rectangle.
+                        from game_rules import ITEMS
+                        rows, cols = np.nonzero((at>=0) & (bank.c==code))
+                        xy = at[rows,cols].astype(int)
+                        sizes = np.asarray([i[2:4] for i in ITEMS])[bank.ids[rows,cols]]
+                        dx,dy = t["x"]-xy%12,t["y"]-xy//12
+                        valid = (dx>=0)&(dy>=0)&(dx<sizes[:,0])&(dy<sizes[:,1])
+                        weights *= np.bincount(rows[valid],minlength=len(weights))>0
         return weights
 
     def describe(self, post, method):

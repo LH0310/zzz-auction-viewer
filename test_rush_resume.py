@@ -128,6 +128,26 @@ def test_grid_pause():
     restored=resume_grid(r,ev)
     assert restored["ess"]==100 and "_purchase" not in restored and "_quotes" not in restored
     assert r.suspended_grid is None and "_purchase" in post
+    # A partial bid scan can keep all the raw contours while losing IDs.
+    # Never request a new solve until the independently confirmed key changes.
+    r.phase="bid"
+    r.p=post
+    stream.request_work(r,ev,signature(post),None)
+    epoch=stream.epoch.value
+    stream.latest=(epoch,dict(progress=dict(batches=49)))
+    r.current=r.tiles[:1]
+    r.issue="正在确认新轮廓和品类"
+    r.audit=dict(unstable_grid=r.issue)
+    for _ in range(2):
+        view=r.update(None)
+        assert not view.get("q") and not view.get("cap") and r.p is None
+        assert r.key==ev.key and stream.epoch.value==epoch
+    r.current=r.tiles
+    r.issue=None
+    r.audit={}
+    assert resume_grid(r,ev)["ess"]==100
+    assert stream.latest[1]["progress"]["batches"]==49
+    assert r.audit["grid_resumed"]
     for other in [Evidence.capture("CB",r.tiles,{8206:1},(0,0.)),
                   Evidence.capture("CB",r.tiles[:1],r.facts,(0,0.)),
                   Evidence.capture("CB",r.tiles,r.facts,(0,0.),confirmed=False)]:

@@ -132,14 +132,14 @@ class Evidence:
         # Quality coverage supersedes a role-selection heuristic only.
         # A purchased category remains complete across all skill transitions.
         if closed:
-            reveal = Reveal(reveal.explicit, False, reveal.explicit)
+            reveal = reveal._replace(categories=reveal.explicit,random_grades=False)
         if reveal.categories:
             groups = complete_groups(tiles)
             explicit = tuple(c for c in reveal.explicit if any(t.get("c")==c for t in tiles)
-                             and all(t.get("w") and t.get("h") and not t.get("region")
+                             and all(((t.get("w") and t.get("h")) or (c in reveal.points and t.get("q"))) and not t.get("region")
                                      for t in tiles if t.get("c")==c))
             cats = set(reveal.categories).intersection(groups).union(explicit)
-            reveal = Reveal(tuple(sorted(cats)), False, explicit)
+            reveal = reveal._replace(categories=tuple(sorted(cats)), random_grades=False, explicit=explicit)
         elif reveal.random_grades and not grade_sample(tiles):
             reveal = Reveal()
         return cls(
@@ -210,7 +210,7 @@ class Evidence:
             return current
 
         if empirical is not None:
-            if not (self.closed or self.tiles or self.facts):
+            if not (self.closed or self.tiles or self.facts or self.reveal.counts):
                 # Historical gross has no item identities. Keep the joint
                 # solver draws separate for menus and future-skill scenarios.
                 result = empirical.opening()
@@ -228,6 +228,10 @@ class Evidence:
         # A closed category inferred from the skill is a hypothesis about
         # selection, unlike a directly read subtotal. Try it on isolated layouts.
         # If unsupported, preserve every actual price, label and footprint.
+        if self.reveal.counts:
+            from copy import copy
+            bank = copy(bank)
+            bank.category_counts = self.reveal.counts
         cats = self.reveal.categories
         if not (cats and hasattr(bank, "layout") and
                 (bank.room != PUBLIC.name or self.reveal.explicit)):
@@ -250,7 +254,7 @@ class Evidence:
         if self.reveal.explicit:
             # Never drop an explicit category to rescue a role hypothesis.
             if cats != self.reveal.explicit:
-                strict = Reveal(self.reveal.explicit, False, self.reveal.explicit)
+                strict = self.reveal._replace(categories=self.reveal.explicit, random_grades=False)
                 return replace(self, reveal=strict).raw_estimate(
                     bank, values, opponents, samples, seed=seed, recover=recover)
             return None

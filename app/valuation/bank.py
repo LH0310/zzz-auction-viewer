@@ -250,6 +250,15 @@ class Bank:
         )
 
     def estimate(self, tiles, facts, closed="", weights=None, *, samples=224, confirmed=None, seed=259831, quality=False):
+        # Under an observed category total, very few draws may survive a
+        # simultaneous grade-area equality. Independent small proposals
+        # diversify layouts within the same worker budget.
+        if (getattr(self,"category_counts",()) and not closed and not quality
+                and weights is None and hasattr(self,"layout") and samples>=896
+                and not any(t.get("region") for t in tiles)
+                and any(8102<=k<=8105 for k in facts)
+                and all(k==8001 or 8102<=k<=8105 or 8509<=k<=8514 for k in facts)):
+            return self._category_batches(tiles, facts, samples, confirmed, seed)
         # A price constraint changes the conditional draws, not the physical
         # box prior. In particular a known last-row tile rules out short boxes.
         if (weights is None and hasattr(self, "layout") and self.room == WEALTHY.name
@@ -271,6 +280,35 @@ class Bank:
                     return backup
                 return primary
         return self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)
+
+    def _category_batches(self, tiles, facts, samples, confirmed, seed):
+        from .ordered import SearchExhausted
+        from .work import checkpoint
+        parts = []
+        groups = min(5, samples//180)
+        for j in range(groups):
+            checkpoint()
+            try:
+                part = self._estimate(tiles, facts, "", None, samples//groups + int(j<samples%groups),
+                                      confirmed, seed + 17239*j, False)
+            except SearchExhausted:
+                continue
+            if part is not None:
+                if "logEvidence" in part or part.get("gradeGuide") or part.get("sizeGuide"):
+                    return part
+                parts.append(part)
+        if not parts:
+            return None
+        cols = max(p["at"].shape[1] for p in parts)
+        def join(arrays, fill):
+            return np.concatenate([np.pad(a, ((0,0),(0,cols-a.shape[1])),
+                                      constant_values=fill) for a in arrays])
+        source = Bank(join([p["source"].ids for p in parts],len(ITEMS)), room=self.room)
+        weights = np.concatenate([p["w"] for p in parts])/len(parts)
+        layouts = weights.reshape(-1,12).sum(1)
+        return dict(parts[0],source=source,at=join([p["at"] for p in parts],-1),
+                    w=weights,v=source.total,q=quantiles(source.total,weights,(.1,.25,.5,.9)),
+                    layouts=round(1/(layouts@layouts)),ess=round(1/(weights@weights)))
 
     def _estimate(self, tiles, facts, closed, weights, samples, confirmed, seed, quality, *, groups=False):
         # Low-level conditioning for a catalogue batch. Application and
@@ -361,6 +399,8 @@ class Bank:
                 sampled, draws = redraw(pressure, conditioned.ids, at, tiles, facts, seed)
                 if draws:
                     conditioned = Bank(sampled, room=self.room)
+            for category,count in getattr(self,"category_counts",()):
+                weight *= (conditioned.c == CATS.index(category)+1).sum(axis=1) == count
             post = conditioned.evaluate(
                 tiles, plan, weight, log_partition=proposal.get("logPartition"),
                 closed=closed, categories=getattr(self.layout,"complete_categories",()), at=at,
@@ -439,6 +479,10 @@ class Bank:
                 if closed == "CB":
                     post["packing"] = gap_estimate(tiles, post, facts)
             return post
+        if getattr(self,"category_counts",()):
+            weights = np.ones(len(self.total)) if weights is None else weights.copy()
+            for category,count in self.category_counts:
+                weights *= (self.c == CATS.index(category)+1).sum(axis=1) == count
         return self.evaluate(tiles, Plan(facts), weights, closed=closed)
 
     def evaluate(self, tiles, plan, weights=None, *, log_partition=None, closed="", categories=(), at=None):

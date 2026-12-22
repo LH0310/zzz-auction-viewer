@@ -100,7 +100,38 @@ def test_missing_card_name():
     assert retry("工业物资") is None
 
 
+def test_late_artwork():
+    from recognition.pictures import paired_pose
+    j=next(i for i,v in enumerate(ITEMS) if v[:4]==["S","音像文件",2,1])
+    peer=next(i for i,v in enumerate(ITEMS) if i!=j and v[:4]==ITEMS[j][:4])
+    rival=next(i for i,v in enumerate(ITEMS) if v[:4]==["S","音像文件",1,1])
+    t=dict(x=7,y=7,w=2,h=1,q="S",c="音像文件")
+    other=dict(t,x=1,y=1)
+    r=Reader()
+    r.epoch=("pub",4)
+    r.clue=2001
+    r.phase_base=[other]
+    r.book.entries["pub",4,2001]=dict(pictureMarks=[t])
+    assert r.reveal_info([dict(other,itemId=peer),dict(t,itemId=j)])["reveal"]["items"]==[dict(t,itemId=j)]
+    scores=np.zeros((2,len(ITEMS)))
+    scores[:,j]=.89
+    scores[:,rival]=.888
+    scores[:,peer]=.80
+    with patch("item_fingerprint.catalog_score",return_value=(j,.94,.012,.15)):
+        assert paired_pose(None,t,j,scores)[0]==j
+        assert paired_pose(None,dict(t,c="战术装备"),j,scores) is None
+        scores[1,peer]=.86
+        assert paired_pose(None,t,j,scores) is None
+        scores[1,peer]=.80
+        scores[0,rival]=.91
+        assert paired_pose(None,t,j,scores) is None
+        scores[0,rival]=.888
+    with patch("item_fingerprint.catalog_score",return_value=(rival,.94,.012,.15)):
+        assert paired_pose(None,t,j,scores) is None
+
+
 if __name__=="__main__":
+    test_late_artwork()
     test_missing_card_name()
     test_receipts()
     test_preview()

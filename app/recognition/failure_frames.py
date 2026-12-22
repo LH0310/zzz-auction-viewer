@@ -24,6 +24,18 @@ MIB = 1024**2
 PER_MATCH = 256 * MIB
 TOTAL = 8192 * MIB
 RESERVE = 4096 * MIB
+CRITICAL = {"quote_lost", "sampling_reset", "bid_grid", "exception", "settlement"}
+IMPORTANT = {"history_page", "clue_conflict", "search", "no_quote", "partial_reveal"}
+
+
+def quota(flags):
+    # Preserve a final 48 MiB even if repeated history and retry events
+    # have already consumed their allowance on a high-resolution display.
+    if CRITICAL.intersection(flags):
+        return PER_MATCH
+    if IMPORTANT.intersection(flags):
+        return PER_MATCH * 13 // 16
+    return PER_MATCH * 9 // 16
 
 
 def enabled(native):
@@ -65,6 +77,8 @@ def fields(reader):
             [t.get(k) for k in ("x", "y", "w", "h", "q", "c", "itemId")]
             for t in reader.current
         ],
+        "categoryCounts": audit.get("skill_counts"),
+        "pointCategories": audit.get("point_categories"),
         "history": audit.get("historyPanel"),
         "historyRows": sorted(reader.history.previous, key=str)
         if audit.get("historyPanel")
@@ -93,7 +107,7 @@ def reasons(phase, reader, out):
         or a.get("seam_gaps")
         or a.get("colour_gaps")
     ):
-        yield "grid"
+        yield "bid_grid" if phase == "bid" else "grid"
     if a.get("unverified_rare") or a.get("deferred_marks") or out.get("unpricedArt"):
         yield "unidentified"
     if a.get("outline_conflict") or a.get("value_conflict") or a.get("clue_retry"):
@@ -123,6 +137,10 @@ def _linked(path):
     return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
 
 
+class QuotaExceeded(OSError):
+    pass
+
+
 class Recorder:
     def __init__(self, folder, active):
         self.root = Path(folder) / "failure-frames"
@@ -139,6 +157,9 @@ class Recorder:
         self.jobs = deque()
         self.saved = self.dropped = self.missing = 0
         self.error = None
+        self.busy = self.quota_skips = 0
+        self.quote = None
+        self.followup = False
         self.last = {}
         self.waiting = None
         self.since = 0
@@ -150,6 +171,8 @@ class Recorder:
             "dropped": self.dropped,
             "missingOriginal": self.missing,
             "error": self.error,
+            "busy": self.busy,
+            "quotaSkipped": self.quota_skips,
         }
 
     def reset(self):
@@ -157,6 +180,8 @@ class Recorder:
         self.previous.clear()
         self.game = None
         self.last.clear()
+        self.quote = None
+        self.followup = False
         self.waiting = None
 
     def close(self):
@@ -172,14 +197,17 @@ class Recorder:
     def _queue(self, meta, frames, original):
         while self.jobs and self.jobs[0].done():
             self.jobs.popleft()
-        if len(self.jobs) >= 2:
+        slots = 3 if CRITICAL.intersection(meta["reasons"]) else 2
+        if len(self.jobs) >= slots:
+            self.busy += 1
             self.dropped += 1
-            return
+            return False
         # A stalled reader must not prevent the failure from reaching disk.
         self.pending = Queue(maxsize=1)
         self.jobs.append(
             self.pool.submit(self._write, meta, frames, original, self.pending)
         )
+        return True
 
     def observe(self, log, reader, out, phase, im, original, stamp, context):
         if not self.active:
@@ -188,6 +216,8 @@ class Recorder:
             self._observe(log, reader, out, phase, im, original, stamp, context)
         except Exception as exc:  # noqa: BLE001 - isolate each incident
             self.error = type(exc).__name__
+            if isinstance(exc, QuotaExceeded):
+                self.quota_skips += 1
             self.dropped += 1
 
     def _observe(self, log, reader, out, phase, im, original, stamp, context):
@@ -210,6 +240,31 @@ class Recorder:
         self._flush(frame)
         flags = list(reasons(phase, reader, out))
         key = (reader.lastRound, phase)
+        if phase == "bid":
+            batches = (out.get("progress") or {}).get("batches")
+            previous = self.quote
+            if previous and previous["round"] == reader.lastRound:
+                if previous["visible"] and out.get("cap") is None:
+                    flags.append("quote_lost")
+                if (
+                    batches is not None
+                    and previous["batches"] is not None
+                    and batches < previous["batches"]
+                ):
+                    flags.append("sampling_reset")
+            self.quote = {
+                "round": reader.lastRound,
+                "visible": out.get("cap") is not None,
+                "batches": batches
+                if batches is not None
+                else (previous or {}).get("batches"),
+                "cap": out.get("cap"),
+                "q": out.get("q"),
+            }
+        else:
+            previous = self.quote = None
+        if self.followup and original is not None:
+            flags.append("original_followup")
         if phase in ("buy", "lot", "pub", "bid") and not out.get("q"):
             if self.waiting != key:
                 self.waiting, self.since = key, stamp
@@ -226,13 +281,11 @@ class Recorder:
             f
             for f in flags
             if stamp - self.last.get((*key, f), -1000)
-            >= (1.5 if f in ("exception", "history_conflict", "page_change") else 8)
+            >= (1.5 if f in CRITICAL or f in ("history_conflict", "page_change") else 8)
         ]
         if fresh:
             if original is None:
                 self.missing += 1
-            for f in flags:
-                self.last[(*key, f)] = stamp
             before = [p for p in self.previous if ms - p[1] <= 3000]
             meta = dict(
                 schema=1,
@@ -245,10 +298,16 @@ class Recorder:
                 mode=out.get("mode"),
                 reasons=flags,
                 observed=fields(reader),
+                previousQuote=previous,
+                quote=self.quote,
+                gridResumed=bool(reader.audit.get("grid_resumed")),
                 original=list(original.shape[:2]) if original is not None else None,
                 **identity(),
             )
-            self._queue(meta, before + [frame], original)
+            if self._queue(meta, before + [frame], original):
+                self.followup = original is None
+                for f in flags:
+                    self.last[(*key, f)] = stamp
         self.previous.append(frame)
 
     def _write(self, meta, frames, original, tail):
@@ -273,26 +332,14 @@ class Recorder:
                 self.used = sum(
                     p.stat().st_size for p in folder.glob("*/*") if p.is_file()
                 )
-            # Keep room for late record pages and errors even after a noisy opening.
-            priority = {
-                "history_page",
-                "exception",
-                "settlement",
-                "clue_conflict",
-                "search",
-            }
-            budget = (
-                PER_MATCH
-                if priority.intersection(meta["reasons"])
-                else PER_MATCH * 3 // 4
-            )
+            budget = quota(meta["reasons"])
             limit = min(
                 budget - self.used,
                 TOTAL - self.total,
                 shutil.disk_usage(folder).free - RESERVE,
             )
             if limit <= 0:
-                raise OSError("quota")
+                raise QuotaExceeded("quota")
             dest = folder / f"{meta['seq']:07d}"
             with tempfile.TemporaryDirectory(dir=folder) as tmp:
                 stage = Path(tmp)
@@ -314,7 +361,7 @@ class Recorder:
                         raise ValueError("PNG")
                     size += buf.nbytes
                     if size > limit:
-                        raise OSError("quota")
+                        raise QuotaExceeded("quota")
                     (stage / name).write_bytes(buf)
                 if dest.exists():
                     raise FileExistsError
@@ -325,4 +372,6 @@ class Recorder:
             self.error = None
         except Exception as exc:  # noqa: BLE001 - isolate each incident
             self.error = type(exc).__name__
+            if isinstance(exc, QuotaExceeded):
+                self.quota_skips += 1
             self.dropped += 1

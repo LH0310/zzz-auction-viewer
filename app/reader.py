@@ -533,6 +533,16 @@ class Reader:
         prev=next((old for old in self.phase_base if tile_mask(old)&tile_mask(t)),None)
         new_icon=op==4 and 'itemId' in t and prev and 'itemId' not in prev
         if not prev or any(not prev.get(f) for f in fields) or new_icon:revealed.append(t)
+    # Artwork from the hero may acquire an ID after the public reveal.
+    # Only count the verified receipt footprints, not unrelated late IDs.
+    if picture_count(k) and self.epoch:
+        entry=self.book.entries.get((*self.epoch,k),{})
+        marks=entry.get("pictureMarks")
+        if marks and len(marks)==picture_count(k):
+            boxes={(locate(t),t.get("q")) for t in marks}
+            revealed=[t for t in revealed if t.get("w") and (locate(t),t.get("q")) in boxes]
+        elif len(revealed)>picture_count(k):
+            revealed=[]
     data={'rare':rare} if rare else {}
     if k and fields:
         data['reveal']=dict(id=k,expected=expected,items=revealed)
@@ -600,6 +610,16 @@ class Reader:
     if covered and not self.covered_bid():
         self.final_grid=None
         self.issue=self.issue or '表情面板遮挡，收起后自动补读'
+    # A tentative grid can still contain the old contours but lack their
+    # verified IDs. Do not compile that partial frame into a different key.
+    if (self.issue and self.audit.get("unstable_grid") and self.tiles
+            and not self.grid_disputed and self.key):
+        suspend_grid(self)
+        self.bid_proof=self.final_snapshot=None
+        self.audit['grid_suspended']=True
+        return valuation_view(None,[],hero=self.hero,phase=self.phase,facts=self.facts,
+            spent=self.spent,reference=self.ref,closed='',identified=[],
+            unverified_rare=False,reveals={})
     if self.issue and (self.audit.get('picker_open') or
             (not tiles and self.tiles and not self.grid_disputed and
              (self.audit.get('unstable_grid') or self.audit.get('skill_transition')))):
@@ -628,7 +648,7 @@ class Reader:
             if not ambiguous and all(GRADES.index(t['q'])<=GRADES.index(grade) for t in tiles if t.get('q')):
                 self.record(8001,grade,('derived',r))
     tiles=self.marked_top(tiles)
-    if self.phase in ("buy","pub","lot","gift") and self.key and not self.issue:
+    if self.phase in ("buy","pub","lot","gift","bid") and self.key and not self.issue:
         tiles=retain_tile_order(self.tiles,tiles)
     evidence=scene_live.capture_live(self,closed,tiles,covered)
     key=evidence.key
@@ -753,7 +773,7 @@ class Reader:
     if 'regions' in info:self.audit['regions']=info['regions']
     if self.phase!='idle':
         self.continuation_scope=None
-        if (self.stream and self.phase in ('buy','pub','lot','gift') and self.p
+        if (self.stream and self.phase in ('buy','pub','lot','gift','bid') and self.p
             and not self.issue and not self.grid_disputed and self.stream.safe(self)
             and not self.audit.get('skill_transition') and not self.p.get('cellPrice')):
             self.continuation_scope=(self.venue,self.hero,self.lastRound,key)
@@ -796,6 +816,12 @@ class Reader:
     for c in offers:
         if not c.get('source'):continue
         self.record(c['id'],c.get('amount'),(c['source'],c['sourceRound']))
+        names=c.get("namedCategories")
+        if names and c['id'] in (5001,5002):
+            entry=self.book.entries.get((c['source'],c['sourceRound'],c['id']))
+            if entry and entry.setdefault("namedCategories",names)==names:
+                self.history.skills.update(names)
+                self.disclosures.listed.update(names)
  def settlement(self,im):
     mark_value=tag(im,*self.receipt_markers)
     self.audit.update(winner_marker=mark_value,receipt_floor=self.last_full)
@@ -912,7 +938,7 @@ class Reader:
         missing='/'.join(self.audit['incomplete_grades'])
         note=(missing+' 未读全' if missing else '局部分格待核' if self.audit.get('seam_gaps') else '局部颜色待核')+' · 沿用已确认 '+known
         view.update(gridNote=note,subsetNote=note)
-    if self.room and (self.book.entries or self.history.confirmed) and self.phase in LABEL.keys()|{'bid'}:
+    if self.room and (self.book.entries or self.history.confirmed or self.history.counts or self.history.graded or self.history.outlines) and self.phase in LABEL.keys()|{'bid'}:
         reveal=view.get('reveal')
         if reveal and self.phase in LABEL:
             entry=self.book.entries.get((self.phase,self.audit.get('round',self.lastRound),reveal['id']))
@@ -1344,7 +1370,7 @@ class Reader:
         entries=self.history.read(im,self.ocr)
     status=self.history.observe(self,entries)
     status["bands"]=len(history_panel.bands(im))
-    if status['recovered']:
+    if status['recovered'] or status.get('skillCount'):
         self.p=self.box=self.pub=self.view=None
         self.rush_key=self.board_request=self.failed_evidence=None
         self.support.cancel()
@@ -1685,7 +1711,7 @@ class Reader:
     if (self.covered_bid() and not self.audit.get('picker_open')
         and self.collection.steps[self.rules.increment]>=2):
         self.final_observations={k:self.audit[k] for k in (
-            'skill_categories','complete_reveals','random_grades','opponent_skills','revealed_through','spent','step')
+            'skill_categories','skill_counts','point_categories','complete_reveals','random_grades','opponent_skills','revealed_through','spent','step')
             if k in self.audit}
         if self.complete.pending or self.disclosures.review.keys() - self.disclosures.proved.keys():
             # A listed skill category is awaiting its second clean read.

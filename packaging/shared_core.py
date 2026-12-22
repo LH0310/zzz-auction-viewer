@@ -84,6 +84,11 @@ def verify(read, names, repo=None, ref="main"):
         raise ValueError("Missing failure-frame integration")
     if b'if "pendingGrid" in self.p:' not in read("app/reader.py"):
         raise ValueError("Missing grid search limit handling")
+    if (b"grid_suspended" not in read("app/reader.py")
+            or b"namedCategories" not in read("app/reader.py")
+            or b"skillCount" not in read("app/reader.py")
+            or b"paired_pose(" not in read("app/item_fingerprint.py")):
+        raise ValueError("Missing live reveal and grid recovery integration")
     print("Shared core verified:",len(actual),"files", "(upstream)" if repo else "(snapshot)")
 
 

@@ -9,6 +9,8 @@ class Reveal(NamedTuple):
     categories: tuple = ()
     random_grades: bool = False
     explicit: tuple = ()
+    counts: tuple = ()
+    points: tuple = ()
 
     @classmethod
     def recorded(cls, state):
@@ -30,6 +32,8 @@ class Reveal(NamedTuple):
             state.get("phase") == "bid" and obs.get("confirmed_bid_overlay") is True
         ):
             return cls()
+        counts = tuple(sorted((c,n) for c,n in obs.get("skill_counts",())
+                              if c in CATS and isinstance(n,int) and 0<=n<=120)) if state.get("hero")==3 else ()
         names = obs.get("skill_categories")
         if isinstance(names, (list, tuple)):
             explicit = tuple(sorted({CATS[CARDS[k]["args"][1]-1]
@@ -37,23 +41,29 @@ class Reveal(NamedTuple):
             cats = tuple(sorted({c for c in names if c in CATS and
                                  (state.get("hero") == 5 or c in explicit)}))
             if cats:
-                return cls(cats, False, tuple(c for c in explicit if c in cats))
+                return cls(cats, False, tuple(c for c in explicit if c in cats),counts,
+                           tuple(c for c in obs.get("point_categories",()) if c in explicit))
         if obs.get("random_grades") is True and random_role(
             state.get("hero"), state.get("round", state.get("rd"))
         ):
             return cls(random_grades=True)
-        return cls()
+        return cls(counts=counts)
 
     def fields(self, proved=()):
+        fields = {}
+        if self.counts:
+            fields["skill_counts"] = self.counts
+        if self.points:
+            fields["point_categories"] = self.points
         if self.categories:
-            fields = dict(skill_categories=self.categories)
+            fields["skill_categories"] = self.categories
             if self.explicit:
                 fields["complete_reveals"] = sorted(set(proved).union(
                     k for k in range(7001, 7007) if CATS[CARDS[k]["args"][1]-1] in self.explicit))
             return fields
         if self.random_grades:
             return dict(random_grades=True)
-        return {}
+        return fields
 
 
 def random_role(hero, rd):
@@ -165,6 +175,9 @@ class SkillReveals:
         self.used = set()
         self.proved = {}
         self.listed = set()
+        self.marker_pending = {}
+        self.marker_proof = {}
+        self.marker_raw = None
         self.review = {}
         self.pending = None
         self.blocked = False
@@ -303,7 +316,9 @@ class CompleteReveals:
             if k in (5001, 5002, 5004):
                 # The two matching OCR reads are stronger than a diff of
                 # icons, which can include an old item identified late.
-                if k == 5004 and "pictureCategory" in entry:
+                if "namedCategories" in entry:
+                    names = set(entry["namedCategories"])
+                elif k == 5004 and "pictureCategory" in entry:
                     names = {entry["pictureCategory"]}
                 else:
                     names = {t.get("c") for t in entry.get("marks", ())}
@@ -398,7 +413,45 @@ def apply_reveals(reader, tiles, reveal):
         audit["complete_reveals"] = sorted(tracker.proved)
     else:
         audit.pop("complete_reveals", None)
-    cats = tracker.categories()
+    cats = set(tracker.categories())
+    history = getattr(reader,"history",None)
+    skills = getattr(reader,"disclosures",None)
+    ellen = history and reader.hero == 3
+    counts = tuple(sorted(history.counts.items())) if ellen else ()
+    points = set()
+    if skills and clean:
+        listed = set(skills.listed)
+        if ellen:
+            listed.update(history.counts)
+            listed.update(history.graded)
+            listed.update(history.outlines)
+        fresh = raw is not None and raw is not skills.marker_raw
+        if fresh:
+            skills.marker_raw = raw
+        for cat in listed:
+            expected = history.counts.get(cat) if ellen else None
+            def signature(rows):
+                group = [t for t in rows if t.get("c") == cat]
+                if not group or (expected is not None and expected != len(group)):
+                    return ()
+                if any(t.get("region") or not (t.get("q") or
+                       (t.get("w") and t.get("h") and not t.get("dashed"))) for t in group):
+                    return ()
+                return tuple(sorted((t["x"],t["y"],t.get("q") or "") for t in group))
+            now = signature(tiles)
+            if skills.marker_proof.get(cat) != now:
+                skills.marker_proof.pop(cat,None)
+            if fresh:
+                if now and signature(raw)==now:
+                    if skills.marker_pending.get(cat)==now:
+                        skills.marker_proof[cat]=now
+                    skills.marker_pending[cat]=now
+                else:
+                    skills.marker_pending.pop(cat,None)
+            if now and skills.marker_proof.get(cat)==now:
+                cats.add(cat)
+                if any(t.get("c")==cat and (not t.get("w") or t.get("dashed")) for t in tiles):
+                    points.add(cat)
     if cats:
-        return Reveal(tuple(sorted(set(reveal.categories).union(cats))), False, cats)
-    return reveal
+        return Reveal(tuple(sorted(set(reveal.categories).union(cats))), False, tuple(sorted(cats)), counts, tuple(sorted(points)))
+    return reveal._replace(counts=counts)

@@ -72,6 +72,27 @@ def pose_search(tile, t, report):
     report["reason"]="ambiguous"
 
 
+def paired_pose(tile, t, j, scores):
+    """Break a close global tie only when the rival has a different footprint.
+
+    Require two global projection winners and the same independently cropped
+    catalogue pose. The live reviewer still requires three matching frames.
+    """
+    from item_fingerprint import catalog_score
+    grade, category, w, h, _ = ITEMS[j]
+    if (grade != "S" or w*h != 2 or (grade,w,h) != (t["q"],t["w"],t["h"])
+            or t.get("c") not in (None, category)):
+        return
+    peers = [i for i,row in enumerate(ITEMS) if i != j and row[0] == grade
+             and tuple(row[2:4]) == (w,h)]
+    for row in scores:
+        if row.argmax() != j or row[j] < .84 or row[j]-row[peers].max(initial=0) < .06:
+            return
+    leader, score, gap, peer = catalog_score(tile, grade)
+    if leader == j and score >= .86 and gap >= .005 and peer >= .11:
+        return j, round(score,4), round(gap,4)
+
+
 def inspect_pictures(grid, targets, cache, diagnostics=None):
     from recognition.overlays import rim_ok
     from item_fingerprint import (locate, similarities, best_score, accept_score,

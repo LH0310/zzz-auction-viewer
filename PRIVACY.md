@@ -24,6 +24,6 @@
 
 默认关闭。在默认版的 `%LOCALAPPDATA%\AuctionTrainedDefault\native` 下放置空文件 `record-failures.flag`，重启后生效。删除该文件再重启可关闭。环境变量 `AUCTION_FAILURE_FRAMES` 设置为 1 或 0 时优先。开关跨同一数据目录的版本保留。
 
-识别异常、线索或格盘存疑、长时间未出价、查看线索记录页和结算等情况会触发采样。只保存对局内游戏客户区，原图可能含 UID 和玩家名。文件在同级的 `logs\failure-frames\对局编号\帧号`，包括原分辨率 original.png、带帧号的识别输入和 event.json。不会上传或随常规诊断导出。请勿公开这些文件。重复事件会限频，写入繁忙时会丢样。每局上限 256 MiB，合计 8 GiB，保留至少 4 GiB 可用空间。达到限制后跳过写入，旧图需自行清理。可在 native/status.json 的 failureFrames 查看本次运行的保存、跳过和缺原图计数。
+识别异常、线索或格盘存疑、长时间未出价、查看线索记录页和结算等情况会触发采样。只保存对局内游戏客户区，原图可能含 UID 和玩家名。文件在同级的 `logs\failure-frames\对局编号\帧号`，包括原分辨率 original.png、带帧号的识别输入和 event.json。不会上传或随常规诊断导出。请勿公开这些文件。重复事件会限频，写入繁忙时会丢样。终拍报价中断、采样重置及结算等关键画面可使用预留的 48 MiB 空间。每局上限 256 MiB，合计 8 GiB，保留至少 4 GiB 可用空间。达到限制后跳过写入，旧图需自行清理。可在 native/status.json 的 failureFrames 查看本次运行的保存、跳过和缺原图计数。
 
-从解包目录运行 `runtime\python.exe -I -B -X utf8 app\replay_failures.py "事件目录" --original`。回放会从原图重建当帧的识别输入，inputMatches 表示像素是否一致。省略 --original 可直接读已存的小图。程序重新识别附近短序列，输出当时记录和当前结果，无法还原整局的全部状态。
+从解包目录运行 `runtime\python.exe -I -B -X utf8 app\replay_failures.py "事件目录" --original`。回放会从原图重建当帧的识别输入，inputMatches 表示像素是否一致。省略 --original 可直接读已存的小图。若事件本身缺原图，程序使用小图回放并标记 originalMissing。程序重新识别附近短序列，输出当时记录和当前结果，无法还原整局的全部状态。

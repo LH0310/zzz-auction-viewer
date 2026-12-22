@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import re
 from recognition.fields import price_boxes, price_pair, split_number
-from game_rules import CARDS
+from game_rules import CARDS, CATS
 from .legacy import match, norm, value, skill, category
 from .numbers import money
 from .clue_amount import answer_from_lines
@@ -45,7 +45,52 @@ def retry_boxes(slot):
         (601, 110, 812, 129), (600, 126, 748, 144)))
 
 
-RESULT_BOXES = frozenset(b for slot in range(3) for b in retry_boxes(slot))
+def wrapped_boxes(slot):
+    # Keep the end of a short wrapped answer away from the green checkmark.
+    y = 96 * slot
+    return tuple((x, t+y, r, b+y) for x,t,r,b in (
+        (599,109,804,127), (598,125,647,145),
+        (598,108,808,127), (598,126,658,143)))
+
+
+RESULT_BOXES = frozenset(b for slot in range(3)
+                         for b in retry_boxes(slot) + wrapped_boxes(slot))
+
+
+def wrapped_result(im, slot, expected, top, read):
+    """Read both halves twice, without inferring category names from icons."""
+    label = norm(top)
+    category = expected is None and label.startswith(("已揭示","已提示")) and "品类下全部" in label
+    mean = (expected is not None and 8500 <= expected < 8600
+            and re.search(r"为\s*\d{1,3}\s*[,，、]\s*[一—-]?\s*$", top))
+    if not (category or mean) or "?" in label:
+        return
+    words = read(im, list(wrapped_boxes(slot)))
+    answers = []
+    for (head,h), (tail,t) in zip(words[::2], words[1::2]):
+        if min(h,t) < .80 or not tail.strip().endswith("。"):
+            return
+        if category:
+            text = norm(head + tail)
+            hit = re.fullmatch(r"已揭示(.+)品类下全部藏品的品质与品类信息", text)
+            if not hit:
+                return
+            names = tuple(c for c in CATS if c in hit[1])
+            if len(names) not in (1,2) or sum(map(len,names)) != len(hit[1]):
+                return
+            if not all(c in label for c in names):
+                return
+            answers.append((5000+len(names), None, names))
+        else:
+            wrapped = split_number(head,tail)
+            if not wrapped or match(norm(head)) != expected or wrapped != split_number(top,tail):
+                return
+            amount = value(wrapped,expected)
+            if amount is None:
+                return
+            answers.append((expected, amount, ()))
+    if len(answers) == 2 and answers[0] == answers[1]:
+        return answers[0]
 
 
 def category_picture(text):
@@ -191,11 +236,21 @@ def observe(im, phase, hero, read, mark, facts, audit):
                 )
             )
         recovered = None
+        named = ()
+        if given:
+            result = wrapped_result(im, i, k, top[0], read)
+            if result:
+                k, amount, named = result
+                recovered = k, amount
+                if not named:
+                    audit.setdefault("wrapped_amount", []).append(k)
         if given and not k:
             recovered = retry_result(im, i, None, read, audit)
             if recovered:
                 k = recovered[0]
         card = dict(id=k, price=cost, given=bool(given))
+        if named:
+            card["namedCategories"] = named
         if given and k and CARDS[k]["f"] == 8:
             card["amount"] = recovered[1] if recovered else read_amount(
                 im, i, t, k, top, lower, read, facts, audit)

@@ -72,7 +72,41 @@ def test_category_review():
     assert review(1.2, [cat, None], 2504, changed) is changed
 
 
+def test_wrapped_acquired():
+    from reader import Reader
+    from recognition import cards
+
+    head = "已揭示战术装备品类下全部藏品的品质与品"
+    first = head.replace("揭示","提示")
+    def page(words, given=True):
+        def read(im, boxes):
+            if tuple(boxes) == cards.wrapped_boxes(0):
+                return words
+            return [(first,.96) if b[1]==109 else ("",0.) for b in boxes]
+        return cards.observe(None, "pub", 3, read, lambda *_: given, {}, {}).offers
+
+    pair = [(head,.98),("类信息。",.92)]
+    reader = Reader()
+    reader.phase = "pub"
+    for index in range(2):
+        offers = page(pair*2)
+        assert offers[0]["id"] == 5001
+        reader.offer_values(3,offers)
+        assert reader.disclosures.listed == ({"战术装备"} if index else set())
+    assert page(pair + [(head.replace("战术装备","收藏纪念"),.99),pair[1]])[0]["id"] is None
+    assert page(pair*2, False)[0]["id"] is None
+    assert page([(first,.97),pair[1]]*2)[0]["id"] is None
+    label = "音像文件类藏品的平均单件价值为502, 一"
+    def attempt(second):
+        return cards.wrapped_result(None, 0, 8512, label,
+            lambda *_: [(label,.95),("000。",.95),(label,.97),(second,.99)])
+    assert attempt("000。") == (8512,502000,())
+    assert attempt("001。") is None
+    assert attempt("00。") is None
+
+
 if __name__ == "__main__":
+    test_wrapped_acquired()
     test_live_menu()
     test_leader()
     test_category_review()
