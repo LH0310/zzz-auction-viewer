@@ -67,6 +67,68 @@ def test_reveals():
     assert canonical_facts(f,[]) == canonical_facts(f | {8206:1,8001:"Z"},[])
 
 
+def test_progressive_receipt():
+    from game_rules import VENUES
+    from valuation.bank import Bank
+    from valuation.service import supported
+    from valuation.disclosure import category_mask
+
+    cat = CATS[2]
+    tile = dict(x=0, y=0, w=1, h=1, q="C", c=cat)
+    tracker = Reader()
+    tracker.room = True
+    tracker.hero = 2
+    tracker.phase = "pub"
+    tracker.epoch = ("pub", 1)
+    tracker.clue = 5004
+    tracker.audit = dict(picture_category=cat)
+    tracker.book.entries["pub", 1, 5004] = dict(marks=[dict(c=CATS[0])])
+    # A progressive skill covers C, while the picture can include S.
+    extra = dict(x=1, y=0, w=1, h=1, q="S", c=CATS[4])
+    try:
+        tracker.skill.observe_tiles([tile], 1, {}, [extra])
+    except ValueError:
+        pass
+    tracker.skill.observe_tiles([tile], 1, {}, [extra])
+    assert tracker.skill.measured == [tile, extra]
+    tracker.reveal_grid = tracker.skill.measured
+    for _ in range(2):
+        assert not apply_reveals(tracker, [tile], Reveal()).explicit
+    tracker.audit = {}
+    tracker.reveal_grid = [tile]
+    tag = apply_reveals(tracker, [tile], Reveal())
+    assert tag.explicit == (cat,)
+    assert Reveal.recorded(dict(hero=2, **tag.fields())) == tag
+    assert 1001 in tag.fields([1001])["complete_reveals"]
+    # Quality coverage is independent of a directly observed category.
+    e = Evidence.capture("C", [tile], {}, (0, 0), reveal=tag)
+    assert e.reveal == tag
+    assert e.key != Evidence.capture("C", [tile], {}, (0, 0)).key
+    for room in VENUES:
+        p = e.estimate(Bank(room=room), (), None, samples=128)
+        assert supported(p) and p["completeCategories"] == (cat,)
+        assert category_mask((cat,), p["source"], [tile])[p["w"] > 0].all()
+    with patch.object(Evidence, "_estimate", return_value=None) as estimate:
+        assert e.estimate(Bank(room=room), (), None) is None
+        assert all(call.args[0].layout.complete_categories == {cat}
+                   for call in estimate.call_args_list)
+    # A second category disagreement invalidates the receipt's target.
+    tracker.audit = dict(picture_category=CATS[0])
+    assert not apply_reveals(tracker, [tile], Reveal()).explicit
+
+    # An independently locked icon may supply a category for a fresh outline.
+    tracker.reset()
+    tracker.room = True
+    raw = dict(x=0, y=0, w=1, h=1, q="S")
+    tracker.identity.locked[0, 0, 1, 1] = (1, 1., 1.)
+    tracker.book.entries["lot", 1, 7003] = {}
+    tiles, _ = tracker.identity.apply([raw])
+    for _ in range(2):
+        tracker.reveal_grid = [raw]
+        tag = apply_reveals(tracker, tiles, Reveal())
+    assert tag.explicit == (CATS[4],)
+
+
 def test_budget():
     s = SimpleNamespace(workers=12, target=1, slow=0, changed=0, bidding=True,
                         last_spike=0, plan=None, adaptive=True, cool_until=0)
@@ -90,7 +152,57 @@ def test_budget():
     assert np.array_equal(p.extend((0,),100000),ref)
 
 
+def test_unmatched_public_picture():
+    # A missing icon ID must not turn eight public pictures into an exact
+    # count of seven. Neither the end screen nor a guessed item ID is used.
+    r = Reader()
+    r.hero, r.room, r.phase, r.lastRound = 11, True, "pub", 1
+    r.epoch, r.clue, r.phase_base = ("pub", 1), 5004, []
+    r.book.entries["pub",1,5004] = {}
+    cat = "战术装备"
+    board = [dict(x=5,y=0,q="S",c=cat,w=3,h=2),dict(x=8,y=0,q="A",w=2,h=2)]
+    def read(fresh=True):
+        if fresh:
+            r.reveal_grid = list(board)
+        r.audit = dict(picture_category=cat, visible_pictures=dict(candidates=2))
+        actual = list(board)
+        return apply_reveals(r, actual, Reveal()), actual
+    assert not read()[0].explicit
+    assert not read(False)[0].explicit
+    read()
+    tag, tiles = read()
+    assert tag.explicit == (cat,) and tiles[1]["c"] == cat and "itemId" not in tiles[1]
+    assert "c" not in board[1]
+    board[1] = dict(board[1], c="收藏纪念")
+    assert not read()[0].explicit
+
+
+def test_category_picture_receipt():
+    r = Reader()
+    r.hero, r.room, r.phase, r.lastRound = 9, True, "bid", 4
+    cat = "收藏纪念"
+    r.tiles = [dict(x=7,y=2,q="S",c=cat,w=3,h=4,itemId=17),
+               dict(x=2,y=5,q="A",c=cat,w=1,h=2,itemId=58),
+               dict(x=3,y=3,q="S",c=cat,w=4,h=3),
+               dict(x=11,y=2,q="B",c="工业物资")]
+    key = ("buy",3,5004)
+    r.book.entries[key] = dict(id=5004,source="buy",round=3,slot=1,
+                               pictureCategory=cat,marks=r.tiles[2:3])
+    r.p = dict(q=[1,2,3,4],completeCategories=[cat])
+    r.feedback.observe(r,r.p.copy(),str)
+    row = r.feedback.rows[key]
+    assert row["partial"] and len(row["matches"])==3 and "图鉴 2/3" in row["detail"]
+    r.tiles[2]["itemId"] = 5
+    r.feedback.observe(r,r.p.copy(),str)
+    row = r.feedback.rows[key]
+    assert row["applied"] and not row["partial"] and "图鉴 3/3" in row["detail"]
+    assert all(cat in label for label in row["matches"])
+
+
 if __name__ == "__main__":
+    test_category_picture_receipt()
+    test_unmatched_public_picture()
     test_reveals()
+    test_progressive_receipt()
     test_budget()
     print("PASS complete reveals, duplicate facts, latency and coefficient parity")

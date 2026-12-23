@@ -30,11 +30,48 @@ class SearchExhausted(ValueError):
     """The proposal ran out of states or samples, not a proof of contradiction."""
 
 
+class PartitionLimit(SearchExhausted):
+    """The same ambiguous grid exceeds enumeration limits for every seed."""
+
+
 def normalize(x):
     total = x.sum()
     if not np.isfinite(total) or total <= 0:
         raise ValueError("没有符合已知件数和轮廓的摆法")
     return x / total
+
+
+STATE_LIMIT = 100_000
+
+
+@lru_cache(64)
+def exceeds_limit(free, end, moves):
+    """Count reachable suffixes with bitsets, before allocating price/count arrays.
+
+    The geometry and legal moves completely determine reachability, independent
+    of prices, proposed counts or seeds. Keep only the verdict across requests.
+    Allow one DFS stack of slack since the recursive cache counts completed nodes.
+    """
+    from .work import checkpoint
+    todo = [free]
+    seen = {free}
+    while todo:
+        mask = todo.pop()
+        first = (mask & -mask).bit_length() - 1
+        if not mask or first >= end:
+            continue
+        for bits in moves[first]:
+            if bits & ~mask:
+                continue
+            child = mask ^ bits
+            if child not in seen:
+                seen.add(child)
+                if len(seen) > STATE_LIMIT + W * H + 1:
+                    return True
+                if not len(seen) % 2048:
+                    checkpoint()
+                todo.append(child)
+    return False
 
 
 class Completions:
@@ -66,10 +103,20 @@ class Completions:
         stop[0] = 1.0
         weights = self.mix.tolist()
         self.paths = {}
+        # A point in a large open prefix can defeat the anchored search.
+        # Use exactly the same edges as solve. Only preflight sparse boards.
+        if required and (self.start & ((1 << self.end)-1)).bit_count() >= 48:
+            moves = tuple(tuple(bits for s, bits in origins if weights[s]
+                                and not bits & mask
+                                and (target is None or bits.bit_length() <= target)
+                                and (not compatible or compatible(s, bits)))
+                          for origins in ORIGINS[:self.end])
+            if exceeds_limit(self.start, self.end, moves):
+                raise SearchExhausted("空洞组合过多，等待更多轮廓")
 
         @lru_cache(None)
         def solve(free):
-            if solve.cache_info().currsize > 100000:
+            if solve.cache_info().currsize > STATE_LIMIT:
                 raise SearchExhausted("空洞组合过多，等待更多轮廓")
             first = (free & -free).bit_length() - 1
             if not free or first >= self.end:

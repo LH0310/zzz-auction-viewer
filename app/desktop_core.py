@@ -123,17 +123,18 @@ class Rounds:
     def __init__(self,reader,folder=None,*,defer=False):
         self.diagnostics=Diagnostics()
         self.defer=defer
-        self.reader=reader;self.log=Journal(folder);self.active=False
+        self.reader=reader;self.log=Journal(folder);self.active=False;self.archive=None
         self.detected=None;self.candidate=None;self.last_seen=0;self.last_done=None;self.match=0
         self.lock=threading.RLock();self.zero=False;self.after=False
     def close(self,reason):
         with self.lock:
+            if self.archive:self.archive.reset()
             if self.active:
                 if self.defer:self.log.defer_finish(reason)
                 else:self.log.finish(reason)
                 self.active=False
             self.reader.reset();self.zero=False;self.last_done=None;self.candidate=None;self.after=False
-    def feed(self,im,role='auto',reach='auto'):
+    def feed(self,im,role='auto',reach='auto',*,original=None,stamp=None):
         now=time.monotonic()
         if self.defer and not self.active and self.log.pending:
             self.log.collect()
@@ -163,6 +164,9 @@ class Rounds:
                 self.log.prepare_opening(self.reader)
         if phase!='idle':self.last_seen=now
         self.reader.options(role,reach)
+        context=None
+        if self.archive and self.archive.active:
+            context=dict(role=role,reach=reach,hero=self.reader.hero,round=self.reader.lastRound,venue=self.reader.venue)
         self.reader.user_zero=self.zero and not self.reader.paid_seen
         try:
             x=self.reader.read(im)
@@ -186,6 +190,8 @@ class Rounds:
             elif x.get('settlementEnded'):x['reason']='结算未读稳 · 不用于校准'
             else:x['reason']='新一局自动接续'
         with self.lock:
+            if context is not None:
+                self.archive.observe(self.log,self.reader,x,phase,im,original,stamp or now,context)
             self.log.frame(self.reader,x,im,phase)
             if x['mode']=='done':
                 finished=phase=='settle' or bool(x.get('settlementEnded'))
@@ -366,7 +372,9 @@ class ReaderCommands:
                 return
             if not rounds.active or match!=rounds.match:
                 continue
-            if action=='zero' and not rounds.reader.paid_seen:
+            if isinstance(action,tuple) and action[0]=='freeRoom':
+                rounds.reader.select_free_room(action[1])
+            elif action=='zero' and not rounds.reader.paid_seen:
                 rounds.zero=not rounds.zero
             elif action=='refresh' and not rounds.reader.done and rounds.reader.phase!='settle':
                 rounds.reader.refresh_grid()

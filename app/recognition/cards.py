@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 import re
 from recognition.fields import price_boxes, price_pair, split_number
-from game_rules import CARDS
-from .legacy import match, norm, value, skill, category
+from game_rules import CARDS, CATS
+from .legacy import CARD_TITLES, match, norm, value, skill, category
 from .numbers import money
 from .clue_amount import answer_from_lines
 from .history_panel import identify, PRICES
@@ -45,7 +45,60 @@ def retry_boxes(slot):
         (601, 110, 812, 129), (600, 126, 748, 144)))
 
 
-RESULT_BOXES = frozenset(b for slot in range(3) for b in retry_boxes(slot))
+def wrapped_boxes(slot):
+    # Keep the end of a short wrapped answer away from the green checkmark.
+    y = 96 * slot
+    return tuple((x, t+y, r, b+y) for x,t,r,b in (
+        (599,109,804,127), (598,125,647,145),
+        (598,108,808,127), (598,126,658,143)))
+
+
+RESULT_BOXES = frozenset(b for slot in range(3)
+                         for b in retry_boxes(slot) + wrapped_boxes(slot))
+
+
+def wrapped_result(im, slot, expected, top, read, audit=None):
+    """Read both halves twice, without inferring category names from icons."""
+    label = norm(top)
+    category = expected is None and label.startswith(("已揭示","已提示")) and "品类下全部" in label
+    amount_prefix = (expected is not None and (expected == 8002 or 8300 <= expected < 8600)
+                     and re.search(r"为\s*(\d{1,3})\s*[,，、。.．]\s*[一—-]?\s*$", top))
+    if not (category or amount_prefix) or "?" in label:
+        return
+    words = read(im, list(wrapped_boxes(slot)))
+    # A number visible below an apparent full stop rules out accepting
+    # the first row alone, even if the narrow crops cannot agree yet.
+    if (audit is not None and amount_prefix and "。" in top
+            and any(q >= .80 and re.search(r"\d", line) for line,q in words[1::2])):
+        audit.setdefault("amount_continuation", []).append(slot + 1)
+    answers = []
+    for (head,h), (tail,t) in zip(words[::2], words[1::2]):
+        if min(h,t) < .80 or not tail.strip().endswith(("。", ".")):
+            return
+        if category:
+            text = norm(head + tail)
+            hit = re.fullmatch(r"已揭示(.+)品类下全部藏品的品质与品类信息", text)
+            if not hit:
+                return
+            names = tuple(c for c in CATS if c in hit[1])
+            if len(names) not in (1,2) or sum(map(len,names)) != len(hit[1]):
+                return
+            if not all(c in label for c in names):
+                return
+            answers.append((5000+len(names), None, names))
+        else:
+            wrapped = split_number(head,tail)
+            # A thousands separator at the edge is often read as 。. Only
+            # trust the shifted crops if both see the separator and tail.
+            if (not wrapped or match(norm(head)) != expected
+                    or not wrapped.startswith("为"+amount_prefix[1]+",")):
+                return
+            amount = value(wrapped,expected)
+            if amount is None:
+                return
+            answers.append((expected, amount, ()))
+    if len(answers) == 2 and answers[0] == answers[1]:
+        return answers[0]
 
 
 def category_picture(text):
@@ -139,6 +192,31 @@ def read_amount(im, i, t, k, top, lower, read, facts, audit):
     return parse(alt)
 
 
+def wrapped_largest_title(im, slot, key, top, lower, read):
+    """15007 can wrap just 类, which often disappears in the full-width crop."""
+    if key not in (None, 15008) or top[1] < .80:
+        return key
+    if lower[1] > .55 and len(norm(lower[0])) > 1:
+        return key
+    # 15008 ends in 品质和品类 too, but has no word before 品质.
+    # Never infer the outline from the suffix alone.
+    han = r"[\u4e00-\u9fff]"
+    pattern = rf"{han}{{0,4}}1件占格最多{han}品的({han}{{1,2}})品质{han}品类?"
+    hit = re.fullmatch(pattern, norm(top[0]))
+    if not hit:
+        return key
+    if hit[1].startswith("轮"):
+        return 15007
+    # A long title classified as the shorter card needs independent
+    # support. Shift the crop one pixel; abstain on an ambiguous reread.
+    y = 109 + 96 * slot
+    text, confidence = read(im, [(599, y, 809, y + 21)])[0]
+    retry = re.fullmatch(pattern, norm(text))
+    if confidence >= .80 and retry and retry[1].startswith("轮"):
+        return 15007
+    return None
+
+
 def retry_private_title(im, slot, read):
     """Re-read only this slot. Never use another round or guess from the fee."""
     y=96*slot
@@ -156,7 +234,7 @@ def retry_private_title(im, slot, read):
             texts.insert(0,title+norm(extra))
         # Require a complete known label on both crops. A common prefix
         # alone is unsafe for cards with different reveal counts.
-        ids={k for text in texts if (k:=match(text)) in CARDS and norm(CARDS[k]["label"])==text}
+        ids={k for text in texts if (k:=match(text)) in CARDS and CARD_TITLES.get(k)==text}
         if len(ids)!=1:return None
         votes.append(ids.pop())
     return votes[0] if votes[0]==votes[1] else None
@@ -192,6 +270,10 @@ def observe(im, phase, hero, read, mark, facts, audit):
         if len(norm(t)) >= 13 and "。" not in t and lower[1] > 0.55 and len(norm(lower[0])) >= 2:
             t += lower[0]
         k = (match(norm(t)) or match(norm(top[0]))) if top[1] > 0.48 else None
+        if phase == "buy" and k in (None, 15008):
+            k = wrapped_largest_title(im, i, k, top, lower, read)
+            if k == 15007:
+                audit["wrapped_largest_slot"] = i + 1
         given = given_flags[i]
         cost = price_pair(*pr) if i in prices else None
         if i in prices and not cost:
@@ -214,12 +296,26 @@ def observe(im, phase, hero, read, mark, facts, audit):
                 )
             )
         recovered = None
+        named = ()
+        if given:
+            result = wrapped_result(im, i, k, top[0], read, audit)
+            if result:
+                k, amount, named = result
+                recovered = k, amount
+                if not named:
+                    audit.setdefault("wrapped_amount", []).append(k)
         if given and not k:
             recovered = retry_result(im, i, None, read, audit)
             if recovered:
                 k = recovered[0]
         card = dict(id=k, price=cost, given=bool(given))
+        if named:
+            card["namedCategories"] = named
         if given and k and CARDS[k]["f"] == 8:
+            if not recovered and i+1 in audit.get("amount_continuation", ()):
+                card.update(amount=None,amountStatus="pending")
+                offers.append(card)
+                continue
             card["amount"] = recovered[1] if recovered else read_amount(
                 im, i, t, k, top, lower, read, facts, audit)
             if k in (8401,8402) and card["amount"] not in PRICES:
@@ -240,10 +336,21 @@ def observe(im, phase, hero, read, mark, facts, audit):
             offers[missing]["id"]=card_id
             audit["private_title_retry"]=missing+1
     title = skill(skill_word[0]) if skill_word[1] >= 0.6 else None
+    # The tiny zero next to the coin reads as punctuation. Require the
+    # independent 免费 button in each available slot, never a missing price.
+    opening = check_buy and bought[1] >= .85 and re.fullmatch(r"本轮已购0/3", bought[0])
+    if (phase == "buy" and ((hero or title) == 7 or (not hero and not title and opening)) and price_slots
+            and all(offers[i]["price"] is None for i in price_slots)):
+        labels = read(im, [(727,174+96*i,772,195+96*i) for i in price_slots])
+        if all(s.strip() == "免费" and q >= .75 for s, q in labels):
+            for i in price_slots:
+                offers[i]["price"] = 0
+            if not hero:title = 7
+            audit["freeSlots"] = [i+1 for i in price_slots]
     return Menu(offers, paid_word, bought, title, [top[1] for top in tops])
 
 
-def _gift_known_categories(im, heads, read):
+def _gift_known_categories(im, heads, read, audit=None):
     """Resolve the message naming the categories after a reveal.
 
     A game answer can name the categories rather than repeat the original
@@ -255,30 +362,40 @@ def _gift_known_categories(im, heads, read):
 
     extra, lower, other = read(im, [(599, 127, 810, 144), (599, 139, 700, 158),
                                    (599, 140, 703, 158)])
+    phrase = "品质与品类信息"
     seen = []
+    complete = 0
     for s, confidence in (*heads, extra):
         text = norm(s)
-        if confidence < .8 or "?" in text:
+        if confidence < .8:
             continue
-        m = re.fullmatch(r"已揭示(.+)品类下全部.品的", text)
+        if "?" in text:
+            return
+        m = re.fullmatch(r"已揭示(.+)品类下全部.品的(.*)", text)
         if not m:
             continue
         names = tuple(c for c in CATS if c in m[1])
         if len(names) not in (1, 2) or sum(map(len, names)) != len(m[1]):
-            return None
+            return
         seen.append(names)
-    if len(seen) < 2 or len(set(seen)) != 1:
-        return None
-    for line, confidence in (lower, other):
-        text = norm(line)
-        # One blurred character in the fixed text is tolerable. Never
-        # fuzzy-match a category name, a count, an amount or the owner.
-        phrase = "品质与品类信息"
-        if (confidence < .8 or not text.startswith("品质与品") or "?" in text
-                or len(text) != len(phrase)
-                or sum(a != b for a, b in zip(text, phrase)) > 1):
-            return None
+        # The short crop may lose the last glyph of the first line.
+        # Require two independently complete readings of the same phrase.
+        if not phrase.startswith(m[2]):
+            return
+        if all(q >= .8 and norm(line) and "?" not in norm(line)
+               and _quality_suffix(m[2] + norm(line), phrase) for line,q in (lower, other)):
+            complete += 1
+    if complete < 2 or len(set(seen)) != 1:
+        return
+    if audit is not None:
+        audit["namedCategories"] = seen[0]
     return 5000 + len(seen[0]), None
+
+
+def _quality_suffix(text, phrase):
+    # One blurred glyph in the fixed wording, never in the category name.
+    return (text.startswith("品质与品") and len(text) == len(phrase)
+            and sum(a != b for a,b in zip(text, phrase)) <= 1)
 
 
 def _gift_retry_random(im, words, read):
@@ -364,8 +481,14 @@ def _category_mean(heads, im, read):
     if len({v.rstrip("。.") for v in high})!=1:
         return
     top = high[0].rstrip("。.")
-    for text,q in heads:
-        if q>=.8 and not top.startswith(clean(text).rstrip("。.")):
+    for i,(text,q) in enumerate(heads):
+        prefix = clean(text).rstrip("。.")
+        # The narrow crop can end halfway through the last digit, e.g.
+        # "20,53(". Only discard that clipped edge after two identical
+        # full readings. Every legible digit still has to agree.
+        if i and prefix.endswith("(") and len(top)>len(prefix)-1:
+            prefix = prefix[:-1]
+        if q>=.8 and not top.startswith(prefix):
             return
     tails = read(im, [(598,140,680,157),(599,141,688,158),
                       (599,140,659,157),(600,141,652,158)])
@@ -435,7 +558,7 @@ def rush_gift(im, read, audit=None):
         if confirmed:
             return confirmed
     if any(norm(s).startswith("已揭示") for s, _ in heads):
-        return _gift_known_categories(im, heads, read)
+        return _gift_known_categories(im, heads, read, audit)
     if any(q < .80 for _, q in heads) and all(norm(s).startswith("随机显示") for s, _ in heads):
         return _gift_retry_random(im, words, read)
     # Short outline labels can be followed by unrelated overlaid text.
@@ -476,3 +599,81 @@ def rush_gift(im, read, audit=None):
                 return None
         answers.append((k, amount))
     return answers[0] if answers[0] == answers[1] else None
+
+# Private cards use the three auction slots. Verify the private header
+# independently on each before reading its answer, even when slot one fails.
+GIFT_OFFSETS = (96, 193)
+
+
+def stacked_gifts(im, read, probe):
+    results = []
+    rows = []
+    for offset in GIFT_OFFSETS:
+        card = im[offset:]
+        if gift_cyan(card) < 180:
+            continue
+
+        def shifted(image, boxes):
+            if image is not card:  # title contrast retry on a local crop
+                return read(image, boxes)
+            return read(im, [(x,y+offset,right,bottom+offset)
+                             for x,y,right,bottom in boxes])
+
+        audit = dict(offset=offset)
+        entry = rush_gift(card, shifted, audit)
+        if entry:
+            results.append(entry)
+            audit.update(status="candidate",card=entry[0])
+        rows.append(audit)
+    if rows:
+        probe["slots"] = rows
+    return results
+
+
+def extra_gifts(im, read):
+    """Only after private ownership was established. Follow ink below
+    the main answer, allowing wrapped values but never joining clues."""
+    import numpy as np
+    # Same text column as rush_gift. Stop at a blank line or oversized
+    # graphic rather than interpreting a card elsewhere in the sidebar.
+    ink = im[143:240, 598:809].min(axis=2)
+    rows = (ink > 146).sum(axis=1) >= 3
+    edges = np.flatnonzero(np.diff(np.r_[False, rows, False])).reshape(-1, 2)
+    lines = []
+    end = 143
+    for a, b in edges + 143:
+        if a-end > 22 or b-a > 17:
+            break
+        if b-a < 6:
+            continue
+        end = b
+        if a > 143 and b < 240:
+            lines.append(int((a+b)//2))
+        if len(lines) == 5:
+            break
+    if not lines:
+        return []
+    boxes = [(598,y-8,810,y+9) for y in lines]
+    words = read(im, boxes+[(601,y-9,808,y+8) for y in lines])
+    results = []
+    for side in (words[:len(lines)], words[len(lines):]):
+        parsed = {}
+        for j, (text, score) in enumerate(side):
+            if score < .84 or "?" in norm(text):
+                continue
+            k = match(norm(text))
+            if not k:
+                continue
+            if not text.strip().endswith("。"):
+                if j+1 == len(side) or lines[j+1]-lines[j] > 18:
+                    continue
+                tail, confidence = side[j+1]
+                if (confidence < .84 or match(norm(tail))
+                        or not tail.strip().endswith("。")):
+                    continue
+                text += tail
+            answer = identify(text)
+            if answer and answer[0] == k:
+                parsed[j] = answer
+        results.append(parsed)
+    return [v for j,v in results[0].items() if results[1].get(j)==v]

@@ -38,9 +38,35 @@ class Receipts:
         if not seen:self.gap=True
         if phase!='pub' and len(offers)==3:
             for i,c in enumerate(offers):
-                if c['id'] and not c['given'] and c.get('price'):
+                if c['id'] and not c['given'] and c.get('price') is not None:
                     self.previous[phase,r,i]=c['id']
         self.current=seen
+
+    def active_purchase(self, offers):
+        """Two receipts can stay visible in either slot order."""
+        keys=[k for phase,r,k in self.entries if (phase,r)==("buy",1)]
+        if not keys:
+            return offers
+        # During the first capture of a new purchase it has no receipt yet.
+        # The previous visual clue must not reclaim the baseline afterwards.
+        latest=next((c["id"] for c in offers if c.get("given") and c.get("id")
+                     and c.get("source")=="buy" and c["id"] not in keys),keys[-1])
+        return [c for c in offers if c.get("id")==latest or not c.get("given")]
+
+    @staticmethod
+    def complete_pictures(entry, reveal, expected):
+        marks=entry.get("pictureMarks",())
+        items=reveal["items"]
+        if not expected or len(marks)>=expected or len(items)!=expected:
+            return
+        def box(t):
+            return tuple(t.get(k) for k in ("x","y","w","h","q"))
+        original={box(m) for m in marks}
+        if (not original.issubset({box(t) for t in items})
+                or any(not t.get("w") or not t.get("h") or not t.get("q")
+                       or (box(t) not in original and "itemId" not in t) for t in items)):
+            return
+        entry["pictureMarks"]=[{k:t[k] for k in ("x","y","w","h","q")} for t in items]
 
     def confirm(self,source,k,v):
         phase,r=source

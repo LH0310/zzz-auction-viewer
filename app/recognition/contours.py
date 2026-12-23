@@ -190,9 +190,9 @@ class Progressive:
         self.saved=[];self.prev=None;self.closed='';self.confirmed=[];self.objects=StableObjects()
         self.ambiguous=0;self.deferred=[];self.recovered=[];self.rare_conflict=[]
         self.revision=None;self.candidate=[];self.replaced=[];self.retained=[]
-        self.prefix_vote=None
+        self.prefix_vote=None;self.measured=None
     def observe(self,im,r,facts,other,reference=None,full_item=False,disputed=(),art=()):
-        self.rare_conflict=[];self.recovered=[]
+        self.rare_conflict=[];self.recovered=[];self.measured=None
         self.candidate=[];self.replaced=[];self.retained=[]
         try:solid=panels(im,'CBA'[:min(r,3)],art) if art else panels(im,'CBA'[:min(r,3)])
         except ValueError:
@@ -202,13 +202,16 @@ class Progressive:
         return self.observe_tiles(solid,r,facts,other,reference,full_item,disputed)
 
     def observe_tiles(self,solid,r,facts,other,reference=None,full_item=False,disputed=()):
-        self.rare_conflict=[];self.recovered=[]
+        self.rare_conflict=[];self.recovered=[];self.measured=None
         self.replaced=[];self.retained=[];self.deferred=[]
         want='CBA'[:min(r,3)]
         if not want:raise ValueError('等待确认星见雅轮次')
         try:
             solid=checked(solid)
             self.candidate=solid
+            # Preserve only directly measured footprints for receipt checks.
+            # Later steps may patch solid in place using prior observations.
+            measured=solid.copy()
             grades={t['q'] for t in solid}
             for j,g in enumerate(want):
                 if g not in grades and facts.get(8202+j)!=0:
@@ -381,5 +384,6 @@ class Progressive:
             if str(e)!='正在确认新轮廓和品类':self.objects.pending=None
             self.prev=None
             raise
+        self.measured=measured+extra
         self.saved=solid;self.closed=want;self.confirmed=merged
         return self.confirmed

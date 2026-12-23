@@ -15,7 +15,7 @@ class SharedCore(unittest.TestCase):
             return (ROOT/name).read_bytes()
         verify = shared["verify"]
         verify(read, paths)
-        for key in ("app/box_stream.py","trained/weight.ptx","trained/auction_cpu.dll"):
+        for key in ("app/reader.py","app/box_stream.py","trained/weight.ptx","trained/auction_cpu.dll"):
             with self.assertRaises(ValueError):
                 verify(lambda n:b"changed" if n==key else read(n),paths)
         with self.assertRaises(ValueError):

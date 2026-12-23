@@ -100,7 +100,96 @@ def test_missing_card_name():
     assert retry("工业物资") is None
 
 
+def test_late_artwork():
+    from recognition.pictures import paired_pose
+    j=next(i for i,v in enumerate(ITEMS) if v[:4]==["S","音像文件",2,1])
+    peer=next(i for i,v in enumerate(ITEMS) if i!=j and v[:4]==ITEMS[j][:4])
+    rival=next(i for i,v in enumerate(ITEMS) if v[:4]==["S","音像文件",1,1])
+    t=dict(x=7,y=7,w=2,h=1,q="S",c="音像文件")
+    other=dict(t,x=1,y=1)
+    r=Reader()
+    r.epoch=("pub",4)
+    r.clue=2001
+    r.phase_base=[other]
+    r.book.entries["pub",4,2001]=dict(pictureMarks=[t])
+    assert r.reveal_info([dict(other,itemId=peer),dict(t,itemId=j)])["reveal"]["items"]==[dict(t,itemId=j)]
+    scores=np.zeros((2,len(ITEMS)))
+    scores[:,j]=.89
+    scores[:,rival]=.888
+    scores[:,peer]=.80
+    with patch("item_fingerprint.catalog_score",return_value=(j,.94,.012,.15)):
+        assert paired_pose(None,t,j,scores)[0]==j
+        assert paired_pose(None,dict(t,c="战术装备"),j,scores) is None
+        scores[1,peer]=.86
+        assert paired_pose(None,t,j,scores) is None
+        scores[1,peer]=.80
+        scores[0,rival]=.91
+        assert paired_pose(None,t,j,scores) is None
+        scores[0,rival]=.888
+    with patch("item_fingerprint.catalog_score",return_value=(rival,.94,.012,.15)):
+        assert paired_pose(None,t,j,scores) is None
+
+
+def test_tiny_pair_agreement():
+    from item_fingerprint import detailed_icon
+
+    j = next(i for i,(grade,_,w,h,_) in enumerate(ITEMS) if (grade,w,h)==("A",1,2))
+    other = (j+1) % len(ITEMS)
+    tile = dict(x=5, y=3, q="A", w=1, h=2)
+    grid = np.random.default_rng(175).integers(0,256,(300,360,3),np.uint8)
+    a = np.zeros((2,len(ITEMS)))
+    b = a.copy()
+    a[0,j],b[0,j] = .91,.85
+    a[1,other],b[1,other] = .78,.72
+    atlas = np.eye(len(ITEMS))
+    with patch("item_fingerprint.atlas",return_value=atlas), patch("manifest.refs",return_value=atlas), \
+         patch("item_fingerprint.embedding",return_value=a), patch("manifest.feature",return_value=b):
+        assert detailed_icon(grid,tile)[0]==j
+        assert not detailed_icon(grid,dict(tile,q="B"))
+        assert not detailed_icon(grid,dict(tile,c="wrong"))
+        b[:] = b[::-1].copy()
+        assert not detailed_icon(grid,tile)
+        b[:] = b[::-1].copy()
+        b[1,other] = .75
+        assert not detailed_icon(grid,tile)
+
+
+def test_small_badge_and_parallel_review():
+    from item_fingerprint import detailed_icon
+    from recognition.pictures import review_batch
+    ids = [i for i,v in enumerate(ITEMS) if v[0]=="C" and v[2:4]==[1,1]]
+    j,peer = ids[:2]
+    rival = next(i for i,v in enumerate(ITEMS) if v[0]=="B")
+    tile = dict(x=2,y=1,w=1,h=1,q="C")
+    a = np.zeros((2,len(ITEMS)))
+    b = a.copy()
+    a[0,j],b[0,j] = .86,.84
+    a[1,rival],b[1,rival] = .73,.71
+    bank = np.eye(len(ITEMS))
+    grid = np.random.default_rng(181).integers(0,256,(300,360,3),np.uint8)
+    with patch("item_fingerprint.atlas",return_value=bank), patch("manifest.refs",return_value=bank), \
+         patch("item_fingerprint.embedding",return_value=a), patch("manifest.feature",return_value=b):
+        assert detailed_icon(grid,tile)[0]==j
+        b[0,peer]=.61
+        assert not detailed_icon(grid,tile)
+        b[0,peer]=0
+        b[:] = b[::-1].copy()
+        assert not detailed_icon(grid,tile)
+    marks = [dict(tile,x=x) for x in range(6)]
+    def fake(grid, group, cache, diagnostics):
+        diagnostics.extend(group)
+        return {locate(t):j for t in group}
+    with patch("recognition.pictures.inspect_pictures",side_effect=fake), \
+         patch("recognition.pictures.os.cpu_count",return_value=8):
+        diag=[]
+        assert review_batch(grid,marks,{},{},diag)=={locate(t):j for t in marks}
+        assert diag==marks
+
+
 if __name__=="__main__":
+    test_small_badge_and_parallel_review()
+    test_tiny_pair_agreement()
+    test_late_artwork()
     test_missing_card_name()
     test_receipts()
     test_preview()

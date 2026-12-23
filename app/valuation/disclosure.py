@@ -38,12 +38,20 @@ def restrict(bank, tiles, categories, weighted):
     return alt
 
 
-def enforce(layout, bank, tiles, weights):
+def category_mask(categories, bank, tiles):
     # A subsequent overlapping subtotal or price draw might have reintroduced
     # a category through a different catalogue pool. Verify *all* positive rows.
-    for c in getattr(layout, "complete_categories", ()):
+    valid = np.ones(len(bank.c), dtype=bool)
+    for c in categories:
         expected = sum(t.get("c") == c for t in tiles)
-        weights *= (bank.c == CATS.index(c) + 1).sum(1) == expected
+        valid &= (bank.c == CATS.index(c) + 1).sum(1) == expected
+    return valid
+
+
+def enforce(layout, bank, tiles, weights):
+    categories = getattr(layout, "complete_categories", ())
+    if categories:
+        weights *= category_mask(categories, bank, tiles)
 
 
 def grade_likelihood(counts, seen):

@@ -22,6 +22,21 @@ def stage(im, matchers, receipt_titles):
     return "idle"
 
 
+def sale_banner(im):
+    """0 live, 1 possible fade, 2 sold. The HUD stays visible behind the strip."""
+    # Two frame-wide edges move outwards as the winning player slides in.
+    # Sample every fourth column so live bidding pays very little for the guard.
+    def seam(start, stop):
+        g = im[start:stop+2, ::4, 1].astype(np.int16)
+        return np.max(np.mean(np.abs(g[2:] - g[:-2]) > 20, axis=1)) > .73
+    if not seam(158, 184) or not seam(280, 308):
+        return 0
+    # Gold 拍品成交 title above the full-width banner. Other full-width
+    # transitions and early frames without the title must never latch.
+    b, g, r = np.moveaxis(im[132:162, 378:467].astype(np.int16), 2, 0)
+    return 2 if np.count_nonzero((r > 155) & (r-b > 78) & (g-b > 30)) > 350 else 1
+
+
 def warm_ocr(engine):
     # The analyzer owns the session. Initialize common recognition widths
     # before accepting live frames, without seeding a single OCR cache entry.
@@ -32,6 +47,9 @@ def warm_ocr(engine):
 def read_regions(im, boxes, phase, memo, engine, stats=None):
     # Compare against the last OCR input, not the last frame. Do not allow
     # a series of small deltas to hide a full digit change.
+    # Gift rows and public reveals can alternate between identical pixel
+    # variants during animation. Only reuse a high-confidence byte match.
+    variants_phase = phase in ("pub", "gift", "idle", "lot")
     batch = []
     indexes = []
     out = [None] * len(boxes)
@@ -75,6 +93,13 @@ def read_regions(im, boxes, phase, memo, engine, stats=None):
                     continue
                 if stats is not None:
                     stats["priceMiss"] = stats.get("priceMiss", 0) + 1
+            if variants_phase and not price and x >= 590:
+                hit = memo.get(("exact", b), {}).get(raw.tobytes())
+                if hit is not None:
+                    out[i] = hit
+                    if stats is not None:
+                        stats["exactReuse"] = stats.get("exactReuse", 0) + 1
+                    continue
             indexes.append((i, b, raw.copy(), price))
             batch.append(crop(im, b))
     if batch:
@@ -89,6 +114,11 @@ def read_regions(im, boxes, phase, memo, engine, stats=None):
             if phase == "buy" and b[0] >= 590 and pair[1] >= .92:
                 variants = memo.setdefault(("buy", b), {})
                 if len(variants) >= 4:
+                    variants.pop(next(iter(variants)))
+                variants[raw.tobytes()] = pair
+            if variants_phase and not price and b[0] >= 590 and pair[1] >= .92:
+                variants = memo.setdefault(("exact", b), {})
+                if len(variants) >= 3:
                     variants.pop(next(iter(variants)))
                 variants[raw.tobytes()] = pair
             memo[b] = (raw, pair)

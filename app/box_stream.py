@@ -23,10 +23,74 @@ from game_rules import NEWCOMER_RULES, WEALTHY
 from valuation.calibrate import pooled_price
 from valuation import scene_live
 from valuation.service import supported
+from valuation.ordered import PartitionLimit, SearchExhausted
 from valuation.work import Cancelled, checkpoint, obsolete
 
 SIZE = 896
 SEEDS = count(3000001, 7919)
+
+
+class BatchRecovery:
+    """Explore other full budgets after a dry run, without changing admission.
+
+    The larger problem can exceed the exact membership workspace, while
+    a smaller one can lack layouts. Keep fresh seeds at both resolutions.
+    This state belongs to one request and never crosses an evidence change.
+    """
+    def __init__(self, base):
+        self.base = base
+        self.trials = 0
+        self.budgets = Counter()
+
+    def choose(self, current, streak):
+        if streak < 4:
+            return current
+        high = max(4 * SIZE, current)
+        choices = (high, max(SIZE, high//2), self.base, SIZE)
+        budget = choices[self.trials % len(choices)]
+        self.trials += 1
+        self.budgets[budget] += 1
+        return budget
+
+
+def dominant_batch(progress):
+    return progress.get("batches", 0) >= 4 and (progress.get("maxBatchShare") or 0) > .65
+
+
+def guard_bid_raise(reader, info, cap):
+    """Limit only the displayed offer. Keep all sample weights and prices intact."""
+    signal = info.get("rushSignal") or {}
+    scope = (
+        reader.rules, getattr(reader, "key", None), info.get("round") or getattr(reader, "lastRound", None),
+        getattr(reader, "bid_preference", "return"),
+        None if not signal or signal.get("shadow") else tuple(signal.get(k) for k in ("round", "seat", "hero", "cards")),
+        bool(info.get("partial") or info.get("subsetNote")),
+    )
+    prior = getattr(reader, "last_bid_cap", None)
+    if (prior and prior[0] == scope and cap > prior[1]
+            and dominant_batch(info.get("progress") or {})):
+        info["heldRaise"] = dict(proposed=cap, held=prior[1])
+        if "bidPreference" in info:
+            info["bidPreference"] = dict(info["bidPreference"], cap=prior[1])
+        return prior[1]
+    reader.last_bid_cap = (scope, cap)
+    return cap
+
+
+def sampling_warning(info, stats):
+    """Label a weak bid preview while independent evidence is still missing."""
+    progress = info.get("progress") or {}
+    n = progress.get("batches", 0)
+    if dominant_batch(progress):
+        if info.get("heldRaise"):
+            return "单批权重过高，暂不上调"
+        return "单批权重过高，报价暂估"
+    if (not n and stats.get("completed", 0) >= 6 and not stats.get("selectedMerged")
+            and stats.get("rejected", 0) >= 5):
+        return "新样本不足，仍为初估"
+    if (n and not progress.get("stable") and stats.get("rejectionStreak",0) >= 6
+            and (info.get("ess", 100) < 32 or info.get("layouts", 100) < 12)):
+        return "可用布局不足，报价暂估"
 
 
 def stream_budget(evidence, room=None):
@@ -49,6 +113,30 @@ def stream_budget(evidence, room=None):
     if fields.count([1, 2]) >= 2 and [5, 5] in fields and [5, 2] in fields:
         return 7168
     return SIZE
+
+
+def opening_budget(evidence, room):
+    # A small pilot can survive on a handful of ordered layouts even when
+    # independent full batches all need the grouped price solver.
+    # Only the paired category path freezes the solver in Bank.estimate.
+    # Retain low-latency previews for the other independently sampled paths.
+    if (room == WEALTHY.name and not evidence.closed and evidence.tiles
+            and sum(8509 <= k <= 8514 for k, _ in evidence.facts) >= 2):
+        return stream_budget(evidence, room)
+    return 224
+
+
+def opening_depth(evidence, depth, elapsed):
+    # Without any evidence the first solve races only for a price preview.
+    # Avoid queuing a full pool of large jobs cancelled at menu entry.
+    # Keep one independent full-size backup and lift the cap on timeout.
+    if not evidence.facts and not evidence.tiles and not evidence.closed and elapsed < 1.5:
+        return min(depth, 2)
+    if not evidence.facts and evidence.closed == "C" and elapsed < .65:
+        return min(depth, 3)
+    if elapsed < 1.5 and any(k == 8515 for k, _ in evidence.facts):
+        return min(depth, 2)
+    return depth
 
 
 def first_budget(evidence, room, seed):
@@ -159,10 +247,9 @@ def stream_part(p, bank, values, evidence):
     return extract(p)
 
 
-_plan = None
 
 
-_floor = _boost = _live_menu = None
+_floor = _live_menu = None
 
 
 def publish_menu(shared, generation, menu):
@@ -185,29 +272,14 @@ def current_menu(generation):
         return (int(rnd), tuple(int(k) for k in fields[3:] if k),
                 tuple(fields[:3]), int(spent), "lot" if lot else "buy")
 
-_fast = 0
-
-
-def init_worker(generation, plan=None, floor=None, boost=None, fast=0, shared=None, live_menu=None):
+def init_worker(generation, floor=None, shared=None, live_menu=None):
+    from worker_schedule import normal_priority
+    normal_priority()
     if shared:
         from valuation.accelerator import connect
         connect(shared)
-    global _floor, _boost, _fast
-    _floor, _boost, _fast = floor, boost, 0
-    global epoch, _plan, _live_menu
-    _live_menu = live_menu
-    epoch = generation
-    _plan = plan
-    if os.name == "nt":
-        import ctypes
-
-        ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x4000)
-        if plan:
-            from worker_schedule import install
-
-            slot = install(plan)
-            if slot in (0, 1) and fast and not plan[2].value:
-                _fast = fast
+    global epoch, _floor, _live_menu
+    _floor, _live_menu, epoch = floor, live_menu, generation
 
 
 def timed_sample(job, seed, size):
@@ -218,30 +290,14 @@ def timed_sample(job, seed, size):
     from valuation import accelerator, placement
     gpu, native = accelerator.gpu_calls, placement.native_batches
     timing = {}
-    boosted = bool(_fast and _boost.value and _plan and not _plan[2].value)
-    if boosted:
-        from worker_schedule import configure
-        if not configure("split", _fast):
-            _plan[2].value = 1
-            boosted = False
-    try:
-        result = sample(job, seed, size, timing, compact=True)
-    finally:
-        if boosted and _plan and not configure("split", _plan[0][1]):
-            _plan[2].value = 1
+    result = sample(job, seed, size, timing, compact=True)
     timing.update(gpuWeightCalls=accelerator.gpu_calls-gpu,
                   nativeBatches=placement.native_batches-native)
-    timing.update(worker=time.perf_counter()-started, cpu=time.process_time()-cpu, fastJobs=int(boosted))
+    timing.update(worker=time.perf_counter()-started, cpu=time.process_time()-cpu)
     return result, timing
 
 
 def sample(job, seed, size, timing=None, *, compact=False):
-    global _plan
-    if _plan and _plan[2].value:
-        from worker_schedule import configure
-
-        configure("baseline", _plan[0][2])
-        _plan = None
     generation, evidence, bank, values, model, menu = job
     # A menu change retires card work, but not the identical box solve.
     token = obsolete.set(lambda: generation < _floor.value if _floor is not None
@@ -276,6 +332,10 @@ def sample(job, seed, size, timing=None, *, compact=False):
             timing["candidates"]=len(p["v"])
         if menu == "first" and supported(p):
             return p
+        if timing is not None and p and not supported(p):
+            timing["lowSupport"] = 1
+            timing["lowEss"] = int(p.get("ess",0) < 10)
+            timing["lowLayouts"] = int(p.get("layouts",100) < 5)
         if not supported(p) or p.get("cellPrice") or ("source" not in p and p.get("solver") != "empirical"):
             return None
         checkpoint()
@@ -325,8 +385,16 @@ def sample(job, seed, size, timing=None, *, compact=False):
                 if timing is not None:timing["quote"] = time.perf_counter()-start
             checkpoint()
         return part, quotes
+    except PartitionLimit as exc:
+        if menu == "first" and seed == 259831:
+            return {"pendingGrid": str(exc)}
+        return None
+    except SearchExhausted:
+        # A miss is not a completed first quote. Keep other seeds alive and
+        # let the pool escalate the next budget exactly as for low ESS.
+        return None
     except ValueError as exc:
-        if menu == "first" and size == 224:
+        if menu == "first" and seed == 259831:
             return {"invalid": str(exc)}
         return None
     except (Cancelled, ArithmeticError):
@@ -527,8 +595,26 @@ class Mixture:
         return box
 
 
+def alternate_price_route(actual, sig):
+    """A full worker can succeed where the pilot needed groups, or vice versa.
+    Preserve the entire evidence and calibration suffix. Each sampler keeps
+    its own weights, mass normalization, replication gate and card quotes.
+    """
+    if actual[1] == sig[1] or actual[2:] != sig[2:]:
+        return False
+    if str(sig[0]).startswith("E/") and not str(actual[0]).startswith("E/"):
+        return False
+    physical, grouped = (actual, sig) if actual[1] else (sig, actual)
+    solver = str(physical[0]).removeprefix("E/").split("/mass-")[0]
+    return (grouped[0] in ("joint-groups", "E/joint-groups")
+            and solver in ("importance", "conditional", "sampled-membership",
+                           "joint-categories", "joint-projection"))
+
+
 def route_check(actual, sig, categories):
     """Shared by quote workers and final admission. Always recheck on receipt."""
+    if alternate_price_route(actual, sig):
+        return False, None
     # The small first solve may have fallen back to visible items only.
     # Only the exact skill disclosure on this evidence can supersede it.
     recovery = (not sig[2] and sig[3] is None and bool(actual[2])
@@ -670,7 +756,7 @@ class Routes:
         if pool.count<2 or (requires_pool_gate(actual) and np.any(pool.effective() < (32,12))):
             return True
         ready = pool.count >= 4 and np.all(pool.effective() >= (48,16))
-        if recovery and not ready:
+        if (recovery or alternate_price_route(actual, sig)) and not ready:
             return True
         if self.selected is None:
             self.selected=actual
@@ -684,8 +770,20 @@ class Routes:
                 empirical = (self.room == WEALTHY.name and
                              str(key[0]).startswith("E/") and
                              str(key[0])[2:].split("/mass-")[0] == str(self.sig[0]).removeprefix("E/").split("/mass-")[0])
-                return bool(key[2]), bool(key[3]), key[-1], empirical, "/mass-" in str(key[0])
+                return (key[1], bool(key[2]), bool(key[3]),
+                        key[-1], empirical, "/mass-" in str(key[0]))
             if rank(actual) > rank(old) and ready:
+                # Two equally calibrated solvers may differ only in which
+                # one won the first-frame race. Do not replace a stronger
+                # pool on that preference alone. True evidence upgrades
+                # (coverage, ordering or calibration) keep their own gates.
+                if (actual[1:] == old[1:] and str(actual[0]).startswith("E/")
+                        and str(old[0]).startswith("E/")
+                        and ("/mass-" in str(actual[0])) == ("/mass-" in str(old[0]))):
+                    previous = self.pools[old]
+                    if (np.any(pool.effective() < previous.effective())
+                            or pool.mass**2 / pool.mass2 < previous.mass**2 / previous.mass2):
+                        return True
                 self.selected=actual
                 self.switches+=1
         return True
@@ -723,8 +821,9 @@ def cost_report(costs, merged_cpu, routes, running):
         gain = float(merged_cpu["gain",routes.selected])
         out.update(workerEssGain=round(gain,2),essPerCpuSecond=round(gain/costs["cpu"],2))
     out.update(gpuWeightCalls=costs["gpuWeightCalls"], nativeBatches=costs["nativeBatches"],
-               inFlight=running, carriedJobs=costs["carriedJobs"], carriedQuotes=costs["carriedQuotes"], fastJobs=costs["fastJobs"],
+               inFlight=running, carriedJobs=costs["carriedJobs"], carriedQuotes=costs["carriedQuotes"], lowCpuJobs=costs["lowCpuJobs"],
                selectedCpuMs=round(merged_cpu[routes.selected]*1000, 2))
+    out.update(lowEss=costs["lowEss"], lowLayouts=costs["lowLayouts"])
     return out
 
 
@@ -737,14 +836,11 @@ class Stream:
     """One owner thread. Never wait for a process on the recognition path."""
 
     def __init__(self, workers=None, *, schedule=None, profile_path=None, prefs=None):
-        from worker_schedule import Capacity, available, topology
 
         self.ctx = mp.get_context("spawn")
         self.plan = None
         self.transition = False
-        self.boost = self.ctx.RawValue("i", 0)
         self.floor = self.ctx.RawValue("q", 0)
-        self.fast = 0
         self.gpu=None
         self.adaptive=None
         self.schedule=schedule or os.getenv("AUCTION_SAMPLER","adaptive" if os.name=="nt" else "baseline")
@@ -754,29 +850,8 @@ class Stream:
             self.set_policy(prefs or {})
             workers=self.adaptive.device.maximum
         self.cool_until = 0.0
-        self.next_check = 0.0
-        cpus = (
-            topology()
-            if workers is None and self.schedule in ("auto", "split", "efficient")
-            else None
-        )
         self.last_spike = None
-        if self.adaptive:
-            mask=self.adaptive.device.mask
-            if mask:
-                self.plan=((mask,mask,0),self.ctx.Value("i",0),self.ctx.RawValue("i",0))
-        elif cpus and available():
-            if self.schedule == "efficient":
-                # Two physical P cores at most. Do not expand the worker pool.
-                if os.getenv("AUCTION_BORROW", "1") == "1":
-                    first = cpus[0] & -cpus[0]
-                    rest = cpus[0] ^ first
-                    self.fast = first | (rest & -rest)
-                cpus = (cpus[1], cpus[1], cpus[2])
-            self.plan = (cpus, self.ctx.Value("i", 0), self.ctx.RawValue("i", 0))
-            self.control = Capacity(self.schedule == "efficient")
-            workers = 12 if self.schedule == "efficient" else 16
-        else:
+        if not self.adaptive:
             self.schedule = "baseline"
         self.workers = workers if self.adaptive else min(workers or 8, max(1, (os.cpu_count() or 2) - 2))
         self.target = self.workers
@@ -838,7 +913,6 @@ class Stream:
         if (self.plan or self.adaptive) and spike > (0.115 if self.bidding else 0.140):
             if self.last_spike and now - self.last_spike < 2.0:
                 self.cool_until = now + 1.0
-                if hasattr(self,"boost"):self.boost.value = 0
             self.last_spike = now
         # Never halve the entire pool for a single OCR cold start.
         # A normal 4K capture can take 75-100 ms even at idle. Keep
@@ -924,10 +998,6 @@ class Stream:
     def request_work(self, reader, evidence, sig, menu):
         self.bidding = reader.phase == "bid"
         self.transition = bool(reader.audit.get("transition"))
-        self.boost.value = int(bool(self.fast and (self.transition or reader.phase == "buy")
-                                    and not self.bidding and time.monotonic() >= self.cool_until
-                                    and not self.slow and self.target >= 8 and not self.plan[2].value
-                                    and time.monotonic() >= self.control.cool_until))
         self.bounds = getattr(getattr(reader, "price_axis", None), "bounds", None)
         key = (self.match, reader.venue, evidence.key)
         # A pending menu first pass may still be running at the bid transition.
@@ -994,7 +1064,6 @@ class Stream:
             reader.audit["stream_error"] = self.error
 
     def invalidate(self):
-        self.boost.value = 0
         self.floor.value = self.epoch.value + 1
         self.epoch.value += 1
         self.request = self.latest = None
@@ -1003,15 +1072,16 @@ class Stream:
     def loop(self):
         if self.adaptive and os.name=="nt" and os.getenv("AUCTION_GRID_RUNTIME","").lower()!="cpu" and os.getenv("AUCTION_WEIGHT_GPU","1")!="0":
             try:
-                from valuation.accelerator import Service
-                self.gpu=Service(self.ctx,self.workers)
+                from valuation.accelerator import Service, driver_present
+                if driver_present():
+                    self.gpu=Service(self.ctx,self.workers)
             except (OSError,RuntimeError,MemoryError,ValueError,ImportError):
                 self.gpu=None
         pool = ProcessPoolExecutor(
             self.workers,
             mp_context=self.ctx,
             initializer=init_worker,
-            initargs=(self.epoch,self.plan,self.floor,self.boost,self.fast,self.gpu.shared if self.gpu else None,self.live_menu),
+            initargs=(self.epoch,self.floor,self.gpu.shared if self.gpu else None,self.live_menu),
         )
         # On Windows the first submit pays for spawning and importing the
         # worker. On larger machines prepare the three initial menu jobs
@@ -1039,11 +1109,11 @@ class Stream:
                 and self.peer and self.peer_enabled and remote.total() and self.target>=capacity):
                 return capacity+2
             return capacity
-        def submit(work, seed, budget):
+        def submit(work, seed, budget, *, verified=False):
             nonlocal pair_count, split_count
             if sig and menu and capacity > 1:
-                if (not pair and not pair_count and capacity>=4 and menu[0]==1
-                        and menu[-1]=="buy" and len(menu[1])>1):
+                if (not pair and not pair_count and capacity>=4
+                        and menu[-1] in ("buy", "lot") and len(menu[1])>1):
                     # Start independent full comparisons on the first free
                     # workers. Keep the same three price-only jobs per six.
                     pair.extend((menu,menu,menu,None,None,None))
@@ -1058,6 +1128,14 @@ class Stream:
                     pair.extend(menu_pair(menu, priority if pair_count % 2 == 0 else None, split))
                     pair_count += 1
                 work = work[:-1] + (pair.popleft(),)
+            # Do not change the fixed opening probe or peer-verification seeds.
+            if seed != 259831 and not verified and routes.rejection_streak >= 4:
+                budget = recovery.choose(budget, routes.rejection_streak)
+                # A job carries its own immutable choice. Never switch modes
+                # under queued work, peer checks or an unrelated next card.
+                retry_bank = copy(work[2])
+                retry_bank.retry_memberships = True
+                work = (*work[:2], retry_bank, *work[3:])
             future = pool.submit(timed_sample, work, seed, budget)
             pending[future] = budget, time.perf_counter(), generation
             return future
@@ -1086,7 +1164,7 @@ class Stream:
                     # Retain the previous pool for a nested count preview until
                     # this exact observation has a supported signature.
                     if sig is None and old and old[1] and old[0][:2] == key[:2]:
-                        prior = (old, mix if route is None or route[2] == old[1][2] else None)
+                        prior = (old, mix if route is None or route[1:3] == old[1][1:3] else None)
                     elif sig and prior and old and old[1] is None:
                         old, mix = prior
                         route = None
@@ -1100,7 +1178,7 @@ class Stream:
                             and old[1]
                             and old[0][:2] == key[:2]
                             and old[1][1:8] == sig[1:8]
-                            and (route is None or route[2] == sig[2])
+                            and (route is None or route[1:3] == sig[1:3])
                             and mix
                         ):
                             preview = mix.filter_counts(old[3][1], evidence)
@@ -1143,28 +1221,15 @@ class Stream:
                     replay = deque(maxlen=10)
                     checking = set()
                     base_size = stream_budget(evidence, bank.room)
+                    recovery = BatchRecovery(base_size)
                     size = base_size if sig or first else max(3584, base_size)
                 if sig is None and self.latest and self.latest[0] == generation:
                     self.wake.wait(0.1)
                     self.wake.clear()
                     continue
                 bid = self.bidding
-                capacity = (
-                    min(self.target, 4 if bid else 8)
-                    if self.plan
-                    else (min(self.target, 4) if bid else self.target)
-                )
-                mode = "fallback" if self.plan else "baseline"
-                if (
-                    self.plan and not self.adaptive
-                    and not self.plan[2].value
-                    and time.monotonic() >= self.next_check
-                ):
-                    from worker_schedule import available
-
-                    self.next_check = time.monotonic() + 3.0
-                    if not available():
-                        self.plan[2].value = 1
+                capacity = min(self.target, 4) if bid else self.target
+                mode = "baseline"
                 if self.adaptive:
                     now=time.monotonic()
                     if self.gpu and now<self.cool_until:
@@ -1173,22 +1238,6 @@ class Stream:
                         routes.accepted[routes.selected]-remote[routes.selected],
                         merged_cpu["gain",routes.selected],now,self.target,now<self.cool_until)
                     mode=self.adaptive.phase
-                elif self.plan and not self.plan[2].value:
-                    now = time.monotonic()
-                    if self.schedule == "split":
-                        capacity = min(self.target, 8 if bid else 16)
-                        mode = "split"
-                    else:
-                        capacity = self.control.budget(
-                            generation,
-                            bid,
-                            routes.selected,
-                            routes.accepted[routes.selected] - remote[routes.selected],
-                            now,
-                            self.target,
-                            now < self.cool_until,
-                        )
-                        mode = self.control.phase
                 if menu == "first" and self.peer and self.peer_enabled:
                     for seed, hit in self.peer.drain(generation):
                         peer_done += 1
@@ -1196,28 +1245,19 @@ class Stream:
                             peer_hits += 1
                             replay.append(seed)
                 depth = target_depth() if sig else capacity if menu == "first" else min(capacity, 3)
-                # Empty opening facts have a cheap first pass. Avoid filling
-                # the spawn queue with speculative work retired at menu entry.
-                if (menu=="first" and not completed_count and not evidence.facts
-                        and evidence.closed=="C" and time.monotonic()-started<.65):
-                    depth=min(depth,3)
-                # Concurrent copies of the large one-cell price table
-                # compete for memory bandwidth before the first result.
-                # Race two full solves, then reopen on rejection or timeout.
-                if (menu == "first" and not completed_count and time.monotonic()-started < 1.5
-                        and any(k==8515 for k,_ in evidence.facts)):
-                    depth = min(depth, 2)
+                if menu == "first" and not completed_count:
+                    depth = opening_depth(evidence, depth, time.monotonic()-started)
                 while (
                     len(pending) < depth
                     and generation == self.epoch.value
                 ):
                     if first:
-                        submit(job, 259831, 224)
+                        submit(job, 259831, opening_budget(evidence, bank.room))
                         first = False
                         continue
                     if replay:
                         seed = replay.popleft()
-                        checking.add(submit(job, seed, first_budget(evidence, bank.room, seed)))
+                        checking.add(submit(job, seed, first_budget(evidence, bank.room, seed), verified=True))
                         continue
                     seed = next(SEEDS)
                     submit(job, seed, size)
@@ -1244,6 +1284,8 @@ class Stream:
                         result, timing = f.result()
                         quoted = timing.pop("quoteGeneration", None)
                         costs.update(timing)
+                        if timing["worker"] >= 2 and timing["cpu"] < .2 * timing["worker"]:
+                            costs["lowCpuJobs"] += 1
                         costs["queueAndTransfer"] += max(0, time.perf_counter()-sent-timing["worker"])
                         if result and source != generation:
                             if quoted != generation:
@@ -1263,7 +1305,7 @@ class Stream:
                         self.latest = generation, result
                         break
                     if not result:
-                        routes.reject("no_supported_result")
+                        routes.reject("insufficient_support" if timing.get("lowSupport") else "no_supported_result")
                         failures += 1
                         if failures >= min(self.workers,8) and not mix.count:
                             size = max(size, 3584)
@@ -1323,6 +1365,8 @@ class Stream:
                             seed = next(SEEDS)
                             submit(job, seed, size)
                     box = mix.snapshot(evidence)
+                    if alternate_price_route(route, sig):
+                        box["layoutApproximation"] = not route[1]
                     if route[-1]:
                         box["streamPrior"] = len(job[3])
                     PriceAxis.prepare(box, self.bounds)
@@ -1349,7 +1393,7 @@ class Stream:
                                 schedule=mode,
                                 profile=self.schedule,
                                 peer=peer_stats(),costs=cost_report(costs, merged_cpu, routes, len(pending)),
-                                completed=completed_count,batchBudget=size,
+                                completed=completed_count,batchBudget=size,recoveryBudgets=dict(recovery.budgets),
                                 priorityCard=priority,splitPairs=split_count,
                                 retired=retired,
                                 **rates(costs,merged_cpu,routes,now-started), **routes.report(),
@@ -1370,7 +1414,7 @@ class Stream:
                     self.stats = generation, dict(epoch=generation, stage="first", workers=capacity,
                         schedule=mode, profile=self.schedule, completed=completed_count,
                         peer=dict(peer_stats(), completed=peer_done, supported=peer_hits),
-                        elapsedMs=round(1000*(now-started)), batchBudget=size,
+                        elapsedMs=round(1000*(now-started)), batchBudget=size,recoveryBudgets=dict(recovery.budgets),
                         inFlight=len(pending), rejected=failures,
                         costs=cost_report(costs,merged_cpu,routes,len(pending)),
                         meanJobMs=round(1000*elapsed/completed_count) if completed_count else None,
@@ -1380,7 +1424,7 @@ class Stream:
                     # Even an epoch with no publication must be observable.
                     self.stats=generation,dict(epoch=generation,workers=capacity,schedule=mode,profile=self.schedule,
                         peer=peer_stats(),costs=cost_report(costs, merged_cpu, routes, len(pending)),
-                        completed=completed_count,batchBudget=size,retired=retired,priorityCard=priority,splitPairs=split_count,
+                        completed=completed_count,batchBudget=size,recoveryBudgets=dict(recovery.budgets),retired=retired,priorityCard=priority,splitPairs=split_count,
                         elapsedMs=round(1000*(now-started)),
                         meanJobMs=round(1000*elapsed/max(1,completed_count)),
                         **rates(costs,merged_cpu,routes,now-started), **routes.report())

@@ -311,31 +311,33 @@ def evaluate(post, op, draw, future, utility, folds, items, stage=4, *, family=2
         )
         if key not in cache:
             fields = FIELDS[code]
-            if code == 4:
-                signal = None if "identity" in prepared else pos * (len(items) + 1) + bank.ids
+            # A card's encoded hand stays identical across auction endings
+            # until a new free grade changes its observable fields. Cache only
+            # the current encoding, never the future group, payoff or policy.
+            joint = post.get("_ceiling_payoffs") and draw > 1
+            encoding = (code, free if family == 2 and "p" not in fields else 0)
+            if joint and prepared.get("encoding") == encoding:
+                ids = prepared["codes"]
             else:
-                signal = pos
-                if "s" in fields:
-                    if "shape" not in prepared:
-                        prepared["shape"] = np.array([t[2]*16+t[3] for t in items]+[0])[bank.ids]
-                    signal = signal * 256 + prepared["shape"]
-                if "q" in fields:
-                    signal = signal * 8 + bank.q
-                if "c" in fields:
-                    signal = signal * 8 + bank.c
-            # On a later skill branch, the revealed grade and shape for
-            # those items are then free. Keep category and identity residuals.
-            if free and family == 2 and "p" not in fields:
-                residual = bank.c if "c" in fields else 0
-                signal = np.where(bank.q <= free, -2 - residual, signal)
-            if post.get("_ceiling_payoffs") and draw > 1:
-                # Score the complete hand together, including oriented shapes.
-                # Only the full identity signal is invariant to future free grades.
-                ids = prepared.get("identity") if code == 4 else None
-                if ids is None:
+                if code == 4:
+                    signal = pos * (len(items) + 1) + bank.ids
+                else:
+                    signal = pos
+                    if "s" in fields:
+                        if "shape" not in prepared:
+                            prepared["shape"] = np.array([t[2]*16+t[3] for t in items]+[0])[bank.ids]
+                        signal = signal * 256 + prepared["shape"]
+                    if "q" in fields:
+                        signal = signal * 8 + bank.q
+                    if "c" in fields:
+                        signal = signal * 8 + bank.c
+                if encoding[1]:
+                    residual = bank.c if "c" in fields else 0
+                    signal = np.where(bank.q <= free, -2 - residual, signal)
+                if joint:
                     ids = dense_codes(signal)
-                    if code == 4:
-                        prepared["identity"] = ids
+                    prepared["encoding"], prepared["codes"] = encoding, ids
+            if joint:
                 gain, before, after = joint_categories(post, live, pos, draw, future, utility, folds,
                                                        signal=ids, prepared=prepared)
                 cache[key] = np.full(draw, gain), before, after
@@ -356,7 +358,7 @@ def evaluate(post, op, draw, future, utility, folds, items, stage=4, *, family=2
         gain,before,after=joint_categories(post,live,pos,draw,future,utility,folds,signal=signal)
     elif multi_category:
         gain, before, after = joint_categories(
-            post, live, pos, draw, future, utility, folds
+            post, live, pos, draw, future, utility, folds, prepared=prepared
         )
     else:
         gains, before, after = field(op)
@@ -458,13 +460,24 @@ def joint_categories(post, live, pos, draw, future, utility, folds, *,signal=Non
         if ix.nbytes + sum(a.nbytes for a in orders) <= 8 * 1024 * 1024:
             post["_hand_indices"] = token, ix, repeats, k, orders
     if signal is None:
-        signal = pos * 8 + bank.c
+        if "category_signal" not in prepared:
+            prepared["category_signal"] = pos * 8 + bank.c
+        signal = prepared["category_signal"]
     width = int(signal.max()) + 1
     groups = int(future.max()) + 1
     parent = folds * groups + future
     bucket = parent[rows] * width + signal[rows, cols]
     size = 4 * groups
-    take = parent[:, None, None] * width + signal[col, ix]
+    # Indexing all hands is costly. Reuse the exact integer labels when
+    # both the hand and the signal are unchanged between branches.
+    projection = prepared.get("projection")
+    if projection is not None and projection[0] is ix and projection[1] is signal:
+        labels = projection[2]
+    else:
+        labels = signal[col, ix]
+        if labels.nbytes <= 12 * 1024 * 1024:
+            prepared["projection"] = ix, signal, labels
+    take = parent[:, None, None] * width + labels
     visible = np.arange(k) < count[:, None, None]
 
     def train(a, ids, bins):

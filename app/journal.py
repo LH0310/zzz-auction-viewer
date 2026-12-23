@@ -1,14 +1,16 @@
 """Per-share, local-only journal. Board crops stored separately. No raw text, HTTP headers or credentials."""
 import datetime as dt
 import json,os,re,secrets,time
+from functools import lru_cache
 from pathlib import Path
-from profile_mode import STORAGE
+from log_storage import compress_closed, open_log, locate
+from profile_mode import PROFILE
 from settlement import FinalValue,outcome
 import grid_archive
 from game_rules import PUBLIC, WEALTHY, recorded_venue
 from viewer_version import JOURNAL_VERSION, identity
 
-ROOT=Path(os.environ.get("LOCALAPPDATA",Path.home()))/STORAGE/"logs"
+ROOT=PROFILE/"logs"
 NAME=re.compile(r'[0-9]{8}-[0-9]{6}-[0-9a-f]{8}')
 ACTIONS={'shown','hold','budget','slow','frozen','muted','ratio','withdraw','detached','stale','pin','unpin','resume','retry','frame_error'}
 ENDS={'manual','settle','round_reset','timeout','disconnected','closed','error','replaced','idle','shutdown'}
@@ -75,7 +77,7 @@ class Journal:
         try:
             self.folder.mkdir(mode=0o700,parents=True,exist_ok=True)
             self.file=(self.folder/(self.id+'.jsonl')).open('x',encoding='utf-8',buffering=1)
-            self.write('start',id=self.id,date=date.isoformat(timespec='milliseconds'),schema=1,version=JOURNAL_VERSION,**identity())
+            self.write('start',id=self.id,date=date.isoformat(timespec='milliseconds'),schema=1,managed=True,version=JOURNAL_VERSION,**identity())
         except OSError:self.failed=True
         if not self.failed and os.name=="nt" and os.getenv("AUCTION_HARDWARE")!="0":
             try:
@@ -376,10 +378,10 @@ class Journal:
             try:self.file.close()
             except OSError:self.failed=True
             self.file=None
+            path=self.folder/(self.id+'.jsonl')
             if not self.failed:
                 try:
                     from round_log import save
-                    path=self.folder/(self.id+'.jsonl')
                     sample=save(path,self.collection)
                     if sample:self.last_stock=sample.get('stock')
                     if sample and recorded_venue(sample) in self.by_venue:
@@ -387,6 +389,17 @@ class Journal:
                 except Exception:
                     # A damaged journal cannot abort live recognition.
                     self.round_error=True
+            if self.folder == ROOT:
+                if not self.failed:
+                    try:
+                        compress_closed(path)
+                    except Exception:
+                        # Retain the plain journal if compression or verification fails.
+                        pass
+                try:
+                    trim_history(self.folder, self.id)
+                except OSError:
+                    pass
         if getattr(self, "settlement_image", None) is not None:
             try:
                 self.settlement_image.save(self.folder,self.id)
@@ -399,13 +412,53 @@ class Journal:
 
 def paths(folder=None):
     directory=Path(folder) if folder else ROOT
-    return sorted((p for p in directory.glob('*.jsonl') if NAME.fullmatch(p.stem) and not p.is_symlink()),reverse=True)
+    # Prefer the original if a crash left both representations behind.
+    files = {p.stem: p for ext in ("*.zst", "*.jsonl") for p in directory.glob(ext)
+             if NAME.fullmatch(p.stem) and not p.is_symlink() and p.is_file()}
+    return [files[key] for key in sorted(files, reverse=True)]
+
+@lru_cache(maxsize=1024)
+def managed_log(path, size, modified_ns):
+    # Cache only the ownership flag. Reopening 500 compressed streams after every
+    # settlement would make cleanup more expensive than compressing the new match.
+    with open_log(path) as (stream, _):
+        header = json.loads(stream.readline(4096))
+    return (isinstance(header, dict) and header.get("event") == "start"
+            and header.get("id") == path.stem and header.get("managed") is True)
+
+
+def trim_history(folder, latest, count=500, budget=128*1024*1024):
+    """Only rotate our own detailed journals. Legacy files and learning data stay intact."""
+    files = paths(folder)
+    if len(files) <= count and sum(p.stat().st_size for p in files) <= budget:
+        return
+    used = kept = 0
+    expired = False
+    for path in files:
+        try:
+            stat = path.stat()
+            size = stat.st_size
+            if not managed_log(path, size, stat.st_mtime_ns):
+                continue
+            expired = expired or kept >= count or used + size > budget
+            # Do not remove an active writer or the original of a failed compression.
+            if expired and (path.stem < latest or (path.stem == latest and path.suffix == ".zst")):
+                path.unlink()
+                continue
+            kept += 1
+            used += size
+        except (OSError, ValueError, RecursionError):
+            continue
+
 def records(path):
-    with path.open(encoding='utf-8',errors='replace') as f:
-        for line in f:
-            try:row=json.loads(line)
+    with open_log(path) as (stream, size):
+        for line in stream:
+            size -= len(line)
+            try:row=json.loads(line.decode("utf-8", errors="replace"))
             except (ValueError,RecursionError):continue
             if isinstance(row,dict):yield row
+        if path.suffix == ".zst" and size != 0:
+            raise ValueError("truncated journal")
 def replay(path,full=False,include_board=False):
     state={};model={};rows=[];frames=0;prev=None;last_ms=0;receipt=None;errors=0
     result={'id':path.stem,'end':'interrupted','rows':rows}

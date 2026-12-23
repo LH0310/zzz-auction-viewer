@@ -228,38 +228,56 @@ def propose(
         )
         proposal["countFirst"] = True
     else:
-        particles = Particles(
-            layout,
-            free,
-            sampler_mix,
-            required,
-            code,
-            None,
-            mu.sum() - len(need),
-            visible,
-            n * 3,
-            rng,
-            compact=packed and top is None,
-        )
-        support = defaultdict(float)
-        for length, parts in particles.paths.items():
-            k = length + len(need)
-            if (
-                k >= len(hist.base)
-                or not hist.base[k]
-                or target is not None
-                and k != target
-            ):
-                continue
-            coef = hist.base[k] / comb(length + visible, length)
-            prev = 0.0
-            for val, path in parts:
-                m = (val - prev) * coef
-                prev = val
-                if top is not None:
-                    m *= weight_of(path)
-                if m:
-                    support[path] += m
+        # Keep successful first draws unchanged. When none hit an exact
+        # count, tilt every transition by the same positive factor. Every
+        # accepted path has exactly target-len(need) transitions, so the
+        # extra likelihood factor cancels under normalization. Use only the
+        # new batch, never pool unnormalized weights across proposals.
+        rates = sampler_mix
+        for attempt in range(2):
+            particles = Particles(
+                layout,
+                free,
+                rates,
+                required,
+                code,
+                None,
+                mu.sum() - len(need),
+                visible,
+                n * 3,
+                rng,
+                compact=packed and top is None,
+            )
+            support = defaultdict(float)
+            for length, parts in particles.paths.items():
+                k = length + len(need)
+                if (
+                    k >= len(hist.base)
+                    or not hist.base[k]
+                    or target is not None
+                    and k != target
+                ):
+                    continue
+                coef = hist.base[k] / comb(length + visible, length)
+                prev = 0.0
+                for val, path in parts:
+                    m = (val - prev) * coef
+                    prev = val
+                    if top is not None:
+                        m *= weight_of(path)
+                    if m:
+                        support[path] += m
+            if support or target is None or attempt:
+                break
+            lengths = particles.paths
+            total = sum(len(rows) for rows in lengths.values())
+            mean = sum(k * len(rows) for k, rows in lengths.items()) / max(total, 1)
+            desired = target - len(need)
+            if desired <= 0 or not mean:
+                break
+            checkpoint()
+            rate = min(4.0, max(0.075, (desired / mean) ** 1.5))
+            rates = [v * rate for v in sampler_mix]
     if not support:
         raise Budget
     keys = list(support)

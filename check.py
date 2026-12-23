@@ -27,6 +27,9 @@ def check():
         log.begin()
         assert not log.failed and log.settlement_image is None
         log.finish("manual")
+        packed = journal.compress_closed(journal.paths(tmp)[0])
+        assert journal.replay(packed)["end"] == "manual"
+        print("Zstd journal round-trip OK")
     from contour_v2 import decoder
     from shadow_net import weights
 
@@ -117,5 +120,13 @@ if __name__ == "__main__":
         print("Resources:", mode())
     except ValueError:
         raise SystemExit("Missing or changed files. Run Install.cmd.")
-    if "--assets" not in sys.argv:
+    if len(sys.argv) == 3 and sys.argv[1] in ("--migrate", "--upgrade-default"):
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "app"))
+        from profile_mode import PROFILE, STORAGE
+        from profile_upgrade import migrate
+        previous = Path(sys.argv[2])
+        if not previous.is_dir():
+            raise SystemExit("找不到原数据盘，请连接后重试。")
+        migrate(previous / STORAGE, PROFILE, once=sys.argv[1] == "--upgrade-default")
+    elif "--assets" not in sys.argv:
         check()

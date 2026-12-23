@@ -509,8 +509,15 @@ def detailed_icon(grid, t):
                        (16,16),interpolation=cv.INTER_AREA)
              for s in range(19,38) for i in np.arange(-2,2.1,.5)
              for j in np.arange(-2,2.1,.5)]
-    votes = [best_score((encode(crops) @ templates().T).max(0))
-             for encode,templates in ((embedding,atlas),(feature,refs))]
+    scores = []
+    offsets = []
+    for encode, templates in ((embedding,atlas),(feature,refs)):
+        matrix = encode(crops) @ templates().T
+        row = matrix.max(0)
+        scores.append(row)
+        offsets.append(matrix[:,row.argmax()].argmax())
+        del matrix
+    votes = [best_score(row) for row in scores]
     j = votes[0][0]
     if votes[1][0] != j:
         return
@@ -521,6 +528,23 @@ def detailed_icon(grid, t):
     gap = min(v[2] for v in votes)
     if low >= .70 and max(v[1] for v in votes) >= .75 and gap >= .16:
         return j,low,gap
+    # A small A/B pair can share a badge with another catalogue entry.
+    # Keep the global competition and require both independent projections
+    # to agree even on the exact subpixel centre and scale of the artwork.
+    if (grade in ("A","B") and w*h == 2 and offsets[0] == offsets[1]
+            and low >= .84 and max(v[1] for v in votes) >= .90 and gap >= .12):
+        return j,low,gap
+    # Animated C badges sometimes resemble higher grades. Only accept an
+    # exact pose match across both projections with a large margin over
+    # every other legal candidate. The reviewer still needs three frames.
+    if (grade == "C" and w == h == 1 and offsets[0] == offsets[1]
+            and low >= .82 and max(v[1] for v in votes) >= .85 and gap >= .11):
+        peers = [i for i,row in enumerate(ITEMS) if i != j and row[0] == grade
+                 and tuple(row[2:4]) == (w,h)]
+        if peers and all(row[j] - row[peers].max() >= .30 for row in scores):
+            return j,low,gap
+    from recognition.pictures import paired_pose
+    return paired_pose(grid[y*30:(y+h)*30,x*30:(x+w)*30],t,j,scores)
 
 
 from recognition.pictures import inspect_pictures, PictureReview

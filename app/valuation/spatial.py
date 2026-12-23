@@ -1,5 +1,6 @@
 """Conditional, non-overlapping 12 by 10 catalogue layouts. Only visible data are fixed."""
 from valuation.work import checkpoint
+from .ordered import PartitionLimit, SearchExhausted
 from functools import lru_cache
 from random import Random
 from bisect import bisect_right
@@ -96,6 +97,141 @@ def counts_fit(limits,used,left):
 
 def draw_idx(cum,rng):
     return bisect_right(cum,rng.random()*cum[-1])
+class _MarkerBudget(Exception):
+    pass
+
+
+@lru_cache(3)
+def _marker_graph(layout, marks, available, tilt):
+    """Sum all packed suffixes with precisely one anchor per unknown item.
+
+    Grades and the number of items are fixed. Per-grade normalizers and
+    ordering multiplicities therefore cancel. The only nonconstant masses
+    are catalogue frequencies, the occupancy law and the reversible tilt.
+    """
+    from .ordered import ORIGINS, SHAPES
+
+    labels = {1 << (y*W+x): (q,c) for q,c,x,y,_ in marks}
+    required = sum(labels)
+    end = ((FULL ^ available) | required).bit_length()
+    moves = [[] for _ in ORIGINS]
+    cover = [[] for _ in ORIGINS]
+    factors = dict(tilt)
+    for pos, options in enumerate(ORIGINS):
+        for shape, bits in options:
+            marker = bits & required
+            if marker not in labels or bits & ~available:
+                continue
+            grade, category = labels[marker]
+            pool = layout.pool(grade, category, SHAPES[shape])
+            if not pool:
+                continue
+            row = pool[0]
+            area = bits.bit_count()
+            mass = row[3] * factors.get(area, 1.)
+            moves[pos].append((bits, mass, (row,pos), grade, area))
+            m = bits
+            while m:
+                bit = m & -m
+                cover[bit.bit_length()-1].append(bits)
+                m ^= bit
+
+    graph = {}
+    interior = ((1 << end)-1) & ~required
+    visits = 0
+
+    @lru_cache(None)
+    def solve(m):
+        nonlocal visits
+        visits += 1
+        if not visits % 512:
+            checkpoint()
+            if visits >= 65536:
+                raise _MarkerBudget
+        pos = (m & -m).bit_length()-1 if m else W*H
+        if pos >= end:
+            return float(layout.occupancy_weight(pos)) if m.bit_count() == W*H-pos else 0.
+        # Reject stranded cells near the frontier before expanding a branch.
+        test = m & interior & ((1 << (pos+W+1))-1)
+        while test:
+            bit = test & -test
+            for bits in cover[bit.bit_length()-1]:
+                if not bits & ~m:
+                    break
+            else:
+                return 0.
+            test ^= bit
+        choices = []
+        total = 0.
+        for bits, mass, entry, grade, area in moves[pos]:
+            if bits & ~m:
+                continue
+            child = m ^ bits
+            z = solve(child) * mass
+            if z:
+                total += z
+                choices.append((total,child,entry,grade,area))
+        if choices:
+            graph[m] = choices
+        return total
+
+    try:
+        solve(available)
+    except _MarkerBudget:
+        # No sampling from a partially enumerated partition.
+        return {}
+    finally:
+        solve.cache_clear()
+    return graph
+
+
+def _marked_paths(layout, reserved, marks, free, grade_area, fixed_area, limits, start_counts, n, seed):
+    # A fractional size mean often admits only every d-th object count.
+    # Give small denominators representation, then undo the proposal
+    # factor for each drawn rectangle, even on a tied size.
+    tilt = tuple((a, max(.35, 1./nums[0])) for a,nums in limits.items()
+                 if nums and nums[0] > 1)
+    available = free | sum(1 << (W*y+x) for _,_,x,y,_ in marks)
+    graph = _marker_graph(layout, tuple(marks), available, tilt)
+    if not graph:
+        return None
+    rng = Random(seed)
+    goals = {g: total-fixed_area[g] for g,total in grade_area.items()}
+    paths, weights = [], []
+    for attempt in range(n*24):
+        if not attempt % 32:
+            checkpoint()
+        path = reserved.copy()
+        remaining = goals.copy()
+        used = start_counts.copy()
+        m = available
+        while m in graph:
+            options = graph[m]
+            u = rng.random() * options[-1][0]
+            for mass, child, entry, grade, area in options:
+                if mass > u:
+                    break
+            path.append(entry)
+            m = child
+            if grade in remaining:
+                remaining[grade] -= area
+                if remaining[grade] < 0:
+                    break
+            if area in used:
+                used[area] += 1
+        else:
+            if any(remaining.values()) or any(k not in limits[a] for a,k in used.items()):
+                continue
+            weight = 1.
+            for a, factor in tilt:
+                weight /= factor ** (used[a] - start_counts[a])
+            weights.append(weight)
+            paths.append(path)
+            if len(paths) == n:
+                break
+    return (paths, weights) if paths else None
+
+
 class Layouts:
     # Opt in on a separate replay bank before filling its proposal cache.
     count_strata = False
@@ -158,7 +294,7 @@ class Layouts:
         total=sum(shape[3] for shape in shapes)
         results=[]
         def visit(free,path,weight):
-            if len(results)>=4096:raise ValueError('分格组合过多，等待刷新')
+            if len(results)>=4096:raise PartitionLimit('分格组合过多，等待刷新')
             if not free:
                 results.append((path,weight));return
             first=(free&-free).bit_length()-1
@@ -185,7 +321,7 @@ class Layouts:
             for parts,prob in variants:
                 items=[dict(q=q,x=r['x']+x,y=r['y']+y,w=w,h=h) for x,y,w,h in parts]
                 for previous,prior in configs:
-                    if len(nxt)>=4096:raise ValueError('多处格线暂时不清，等待刷新')
+                    if len(nxt)>=4096:raise PartitionLimit('多处格线暂时不清，等待刷新')
                     nxt.append((previous+items,prior*prob))
             # Limit exceptional combinations, never silently use only the first split.
             configs=nxt
@@ -225,11 +361,10 @@ class Layouts:
             if not k:continue
             branch={"partition": True,"physical":True} if proposal and proposal.get("physical") else None
             try:ids,weight,pos=self.sample(parts,closed,facts,int(k),rep,seed=seed+1+j,proposal=branch)
-            except ValueError as e:
-                if str(e)=='没有与轮廓兼容的摆法':continue
-                raise
+            except SearchExhausted:
+                continue
             arrays.append((ids,weight*((prob[j]*n/k) if minimum else 1.),pos))
-        if not arrays:raise ValueError('分格后暂无可行摆法')
+        if not arrays:raise SearchExhausted('分格后暂无可行摆法')
         if proposal and proposal.get('physical'):proposal.update(ordered=True,minimum=0)
         cols=max(x.shape[1] for x,_,_ in arrays)
         def padded(a,fill):
@@ -310,7 +445,17 @@ class Layouts:
         for g,total in grade_area.items():
             j=GRADES.index(g)
             if g in closed:continue  # the final signal check handles contradictory closed clues
-            candidates=self.area_counts(g,total-fixed_area[g],120-occ,fixed_count[g])
+            # A visible ungraded rectangle can itself be part of this
+            # grade's remaining area. Only the upper bound changes here;
+            # actual placement and exact area checks are still mandatory.
+            remaining = total - fixed_area[g]
+            capacity = W * H - occ
+            if remaining > capacity:
+                capacity += sum(
+                    w * h for q, c, _, _, (w, h) in fixed
+                    if not q and self.pool(g, c, (w, h))
+                )
+            candidates = self.area_counts(g, remaining, capacity, fixed_count[g])
             feasible[g]=[k for k in candidates if k>=lower[j] and exact.get(g,k)==k]
             if not feasible[g]:raise ValueError('占格与已知件数或轮廓冲突')
             lower[j]=min(feasible[g])
@@ -350,6 +495,16 @@ class Layouts:
         start_counts={area:sum(wh[0]*wh[1]==area for *_,wh in fixed) for area in limits}
         if limits and not counts_fit(limits,start_counts,room+len(marks)):
             raise ValueError('占格均价与格盘冲突')
+        # Only a separately established total licenses the complete-marker
+        # partition. Never assume that a dense set of dots covers the box.
+        all_counts = len(exact)==len(GRADES) and sum(exact.values())==len(tiles)
+        if (marks and (whole==len(tiles) or all_counts) and sum(observed)==len(tiles)
+                and proposal and proposal.get("physical")):
+            result = _marked_paths(self,reserved,marks,free,grade_area,fixed_area,
+                                   limits,start_counts,n,seed)
+            if result is not None:
+                proposal.update(ordered=True, minimum=0)
+                return self.materialize(*result,rep,seed)
         # Competing packing hypotheses on an R2 board. Keep the ordinary
         # empty-space prior as well. Never force a grade into every gap.
         interior,tail=vacancies(tiles)
@@ -394,7 +549,8 @@ class Layouts:
                     first=max(pivots,key=lambda s:s.number)
                     others=[s for s in pivots if s!=first] if pricing.crossed else []
                     paths,weights=conditioned(self,first,latent,
-                        reserved,need,free,minimum+delta,None if total is None else total+delta,n,seed,proposal,others,{g:v for g,v in grade_area.items() if g not in closed})
+                        reserved,need,free,minimum+delta,None if total is None else total+delta,n,seed,proposal,others,{g:v for g,v in grade_area.items() if g not in closed},
+                        empty_sizes={s.number for s in pricing.scopes if s.axis==5 and s.mean==0})
                 except Budget:
                     pass
                 else:
@@ -419,7 +575,7 @@ class Layouts:
             try:
                 paths,weights=propose(self,observed,exact,lower,feasible,grade_area,reserved,need,free,facts,whole,n,seed,proposal,packed=True)
             except Budget as exc:
-                raise ValueError('没有与轮廓兼容的摆法') from exc
+                raise SearchExhausted('没有与轮廓兼容的摆法') from exc
             return self.materialize(paths,weights,rep,seed)
         # With a hidden grade subtotal the placement solver must hit
         # exact residual areas. Sample its conditional count law directly:
@@ -584,7 +740,7 @@ class Layouts:
                 for path,occupied in guided:
                     paths.append(path)
                     weights.append(self.occupancy_weight(occupied))
-        if not paths:raise ValueError('没有与轮廓兼容的摆法')
+        if not paths:raise SearchExhausted('没有与轮廓兼容的摆法')
         if self.count_strata and getattr(self,"wide",False) and not (tiles or facts or closed):
             # Count frequencies already represent packed boxes. The area
             # likelihood should select layouts within each stratum only.

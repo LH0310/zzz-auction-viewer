@@ -51,6 +51,10 @@
 !/app/item_prior.py
 !/app/joint_shadow.py
 !/app/journal.py
+!/app/log_storage.py
+!/app/profile_upgrade.py
+!/test_profile_upgrade.py
+!/test_log_retention.py
 !/app/hardware.py
 !/app/benchmark.py
 !/app/learning_gate.py
@@ -70,12 +74,15 @@
 !/app/recognition/countdown.py
 !/app/recognition/early.py
 !/app/recognition/evidence.py
+!/app/recognition/failure_frames.py
 !/app/recognition/fields.py
+!/app/replay_failures.py
 !/app/recognition/grid.py
 !/app/recognition/legacy.py
 !/app/recognition/livebid.py
 !/app/recognition/lot.py
 !/app/recognition/numbers.py
+!/app/recognition/numeric.py
 !/app/recognition/overlays.py
 !/app/recognition/pictures.py
 !/app/recognition/reveal_guard.py
@@ -228,3 +235,4 @@ runtime/
 !/app/valuation/position.py
 !/app/valuation/pressure.py
 !/test_evidence_equivalence.py
+!/test_failure_frames.py

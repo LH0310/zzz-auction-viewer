@@ -5,11 +5,39 @@ from presentation import out
 from .information import quote, SPARSE_QUOTE
 
 
+def second_purchase(reader, rd, rows, fee):
+    """Fione may buy once more after a confirmed first-round receipt."""
+    if (reader.phase != "buy" or rd != 1 or reader.hero != 11
+            or fee != reader.rules.buy_price or len(rows) != 3
+            or len({k for k, _, _ in rows}) != 3
+            or any(k not in CARDS or price != (None if given else fee)
+                   for k, price, given in rows)
+            or reader.grid_disputed or reader.issue
+            or any(reader.audit.get(k) for k in ("value_conflict", "unstable_grid",
+                    "deferred_marks", "unverified_rare", "picker_open", "skill_transition"))):
+        return False
+    receipts = [k for phase, r, k in reader.book.entries if (phase, r) == ("buy", rd)]
+    bought = [k for k, _, given in rows if given]
+    if len(bought) != 1 or receipts != bought:
+        return False
+    k = bought[0]
+    entry = reader.book.entries["buy", rd, k]
+    if CARDS[k]["f"] == 8:
+        return k in reader.facts and entry.get("amount") == reader.facts[k]
+    return bool(entry.get("count") or entry.get("pictureMarks"))
+
+
 def quote_ids(phase, rows, tiles=()):
     """Subsample a richer uniform draw only when the eligible pools match."""
+    if (phase == "buy" and len(rows) == 3 and (sum(bool(g) for _, _, g in rows) == 1
+            or (sum(bool(g) for _, _, g in rows) == 2 and any(p == 0 for _,p,_ in rows)))
+            and all((price is None) == bool(g) for _, price, g in rows)):
+        # Only the confirmed second-purchase path requests these quotes.
+        # Keep the original slot mapping in rows for HUD and audio.
+        return tuple(k for k, _, given in rows if not given)
     ids = tuple(k for k, _, _ in rows)
     if (phase != "buy" or len(ids) != 3 or len(set(ids)) != 3
-            or any(k not in CARDS or given or not fee or fee <= 0 or fee % 100
+            or any(k not in CARDS or given or fee is None or fee < 0 or fee % 100
                    for k, fee, given in rows)):
         return ids
     draws = {k: (fee, CARDS[k]["f"], CARDS[k]["args"][1], set(reveal_fields(k)))
@@ -65,6 +93,10 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
                 )
             )
             continue
+        if phase == "buy" and given and info.get("secondPurchase"):
+            picks.append(dict(slot=j+1, name=txt(k), fee=None, budget=None, gain=None,
+                              purchased=True, dominated=True, priceLabel="已购", why="已计入本次估值"))
+            continue
         if k not in active:
             picks.append(dict(slot=j+1, name=txt(k), fee=price, budget=None, gain=None,
                               dominated=True, priceLabel="同价已覆盖", why="同价另有卡能看到全部这些信息"))
@@ -106,7 +138,7 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
                 why = "未测出稳定的额外竞拍收益"
         if precision and precision.get("sameGrade"):
             hint = "品质已推得 " + precision["sameGrade"]
-        if not price or price % 100:
+        if price is None or (price == 0 and phase != "buy") or price % 100:
             missing.append(str(j + 1) + " 价格")
             price = None
         picks.append(
@@ -115,7 +147,7 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
                 name=txt(k),
                 fee=price,
                 budget=None if why == SPARSE_QUOTE else budget,
-                gain=budget - price if price and why != SPARSE_QUOTE else None,
+                gain=budget - price if price is not None and why != SPARSE_QUOTE else None,
                 why=why,
                 precision=precision,
                 priceLabel=hint,
@@ -131,7 +163,7 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
         best = max(clear, key=lambda c: c["gain"], default=None)
         note = "待核对第 " + "、".join(missing)
         if len(missing) == 1 and missing[0].endswith("价格"):
-            card = picks[int(missing[0][0]) - 1]
+            card = info["cards"][int(missing[0][0]) - 1]
             note = "第 " + str(card["slot"]) + " 张价格待核对 · " + card["priceLabel"]
         msg = (
             "已读卡中第 " + str(best["slot"]) + " 张有余量"
@@ -175,7 +207,8 @@ def information_hint(rows, price, facts, closed, received, tiles=()):
     from game_rules import CARDS, GRADES, reveal_fields
 
     if (len(rows) != 3 or len({k for k, _, _ in rows}) != 3
-            or any(k not in CARDS or fee != price or given for k, fee, given in rows)):
+            or any(k not in CARDS or (given and price != 0)
+                   or (not given and fee != price) for k, fee, given in rows)):
         return {}
 
     active = quote_ids("buy", rows, tiles)
@@ -229,13 +262,18 @@ def information_hint(rows, price, facts, closed, received, tiles=()):
         return 40, "补充未知信息"
 
     picks, scores = [], []
-    for j, (k, fee, _) in enumerate(rows, 1):
+    for j, (k, fee, given) in enumerate(rows, 1):
+        if given:
+            scores.append(-1)
+            picks.append(dict(slot=j, name=txt(k), fee=None, priceLabel="已购",
+                              purchased=True, dominated=True, gain=None, budget=None, why="已获得"))
+            continue
         score, why = rank(k)
         scores.append(score)
         picks.append(dict(slot=j, name=txt(k), fee=fee, priceLabel="收益未定",
                           gain=None, budget=None, why=why))
     best = picks[scores.index(max(scores))]
-    if not max(scores):
+    if max(scores) <= 0:
         return dict(cards=picks, title="建议跳过本轮", reason="三张卡均无新增信息")
     return dict(cards=picks, slot=best["slot"], title=f"选卡参考 · 第 {best['slot']} 张",
                 reason=best["name"]+" · "+best["why"]+" · 收益未定")
@@ -405,3 +443,27 @@ class MenuAdvice:
             view.update(mode="read",title="暂观望" if enough else "正在复核线索",
                         reason=f"第 {best['slot']} 张 · 暂估净增 {best['gain']:+,} 币")
         return view
+
+
+def free_scenarios(evidence, rows, rd, reach, spent, rooms):
+    """Keep each room's samples, opponent prior and quotes completely local."""
+    from game_rules import VENUES
+    from valuation.bank import Bank
+    from valuation.service import supported
+    from decision.opponents import Ledger
+    results = {}
+    for room in rooms:
+        bank = Bank(room=room)
+        post = evidence.estimate(bank, (), Ledger(VENUES[room]).before(''), recover=False)
+        if not supported(post):
+            continue
+        remaining = [(i, row) for i, row in enumerate(rows, 1) if not row[2]]
+        view = choose(bank, post, "buy", rd, [row for _, row in remaining], reach, spent)
+        if view.get("partial"):
+            continue
+        gains = {i: c["gain"] for (i, _), c in zip(remaining, view["cards"])
+                 if c.get("gain") is not None}
+        if gains:
+            best = max(gains, key=gains.get)
+            results[room] = dict(slot=best if gains[best] > 0 else None, gains=gains)
+    return results

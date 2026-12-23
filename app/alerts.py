@@ -74,12 +74,12 @@ class Tracker:
             valid={c.get('slot') for c in x.get('cards',()) if c.get('fee') and (c.get('gain') or 0)>0}
             slots=set(x['buyOptions'])
             if len(slots)!=2 or not slots<=valid or x.get('readOnly'):return
-            key=('buy',r)
+            key=('buy',r,bool(x.get('secondPurchase')))
         elif phase in ('buy','lot'):
             slot=x.get('slot')
             card=next((c for c in x.get('cards',[]) if c.get('slot')==slot),None)
             if not slot or not card or not card.get('fee') or (card.get('gain') or 0)<=0:return
-            key=('buy',r) if phase=='buy' else ('lot',r,slot)
+            key=('buy',r,bool(x.get('secondPurchase'))) if phase=='buy' else ('lot',r,slot)
         else:return
         if key in self.sent:return
         # If prices race ahead, the next fresh frame can still notify for

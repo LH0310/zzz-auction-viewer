@@ -158,7 +158,8 @@ class CountPrior:
             )
             cdf = w.cumsum(1)
             if not np.all(cdf[:, -1] > 0):
-                raise ValueError("件数条件分布为空")
+                from .ordered import SearchExhausted
+                raise SearchExhausted("件数条件分布为空")
             out[:, j] = (cdf <= rng.random((n, 1)) * cdf[:, -1:]).sum(1)
             left -= out[:, j]
         out[:, 4] = left

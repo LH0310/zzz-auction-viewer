@@ -9,7 +9,7 @@ import cv2 as cv
 import numpy as np
 
 PTX=Path(__file__).resolve().parent/'models'/'contour_cuda.ptx'
-PTX_HASH='5c2e232323f704fca7748cf49d1da6e2de0c2133339925e17134464e6ce6a39d'
+PTX_HASH='58f12179f43acb0fa65055ffc6c42fb66543b338bb98c8f6c24fdd4891cccad1'
 PTR=C.c_void_p
 SIZE=C.c_size_t
 

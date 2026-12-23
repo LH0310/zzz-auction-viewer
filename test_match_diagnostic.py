@@ -121,3 +121,19 @@ def test_hardware_rates_and_backend(monkeypatch):
     assert rates(Counter(candidates=20),Counter({('gain',1):5}),routes,2)==dict(samplesPerSec=10,effectivePerSec=2.5)
     assert rates(Counter(),Counter(),routes,1)=={}
     assert benchmark.run(NS(file=True))[1]==409
+
+
+def test_compressed_diagnostic_round_trip():
+    import journal
+    case = PortableLog()
+    case.setUp()
+    try:
+        case.event("end", reason="manual")
+        report = export_match(case.log)
+        replay = journal.replay(case.log, full=True)
+        packed = journal.compress_closed(case.log)
+        assert export_match(packed) == report
+        assert journal.replay(packed, full=True) == replay
+        assert journal.paths(packed.parent) == [packed]
+    finally:
+        case.doCleanups()

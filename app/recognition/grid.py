@@ -44,6 +44,7 @@ class GridScan:
     issue: str | None = None
     invalidate: bool = False
     discard_advice: bool = False
+    receipt_grid: list | None = None
 
     def measure(self, im, r, now, art):
         tracker = self.skill.objects if self.hero == 2 and r else self.generic
@@ -197,6 +198,9 @@ class GridScan:
                 disputed=self.guard.disputed,
                 art=list(art) + primary,
             )
+            # candidate_grid on this path describes a disputed frame.
+            # Only a successful, uncached read may count as a new vote.
+            self.receipt_grid = getattr(self.skill, "measured", None)
             self.grid_disputed = False
             if self.skill.recovered:
                 self.audit["recovered_rare"] = self.skill.recovered

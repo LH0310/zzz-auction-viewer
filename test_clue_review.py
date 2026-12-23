@@ -72,7 +72,148 @@ def test_category_review():
     assert review(1.2, [cat, None], 2504, changed) is changed
 
 
+def test_wrapped_acquired():
+    from reader import Reader
+    from recognition import cards
+
+    head = "已揭示战术装备品类下全部藏品的品质与品"
+    first = head.replace("揭示","提示")
+    def page(words, given=True):
+        def read(im, boxes):
+            if tuple(boxes) == cards.wrapped_boxes(0):
+                return words
+            return [(first,.96) if b[1]==109 else ("",0.) for b in boxes]
+        return cards.observe(None, "pub", 3, read, lambda *_: given, {}, {}).offers
+
+    pair = [(head,.98),("类信息。",.92)]
+    reader = Reader()
+    reader.phase = "pub"
+    for index in range(2):
+        offers = page(pair*2)
+        assert offers[0]["id"] == 5001
+        reader.offer_values(3,offers)
+        assert reader.disclosures.listed == ({"战术装备"} if index else set())
+    assert page(pair + [(head.replace("战术装备","收藏纪念"),.99),pair[1]])[0]["id"] is None
+    assert page(pair*2, False)[0]["id"] is None
+    assert page([(first,.97),pair[1]]*2)[0]["id"] is None
+    label = "音像文件类藏品的平均单件价值为502, 一"
+    def attempt(second):
+        return cards.wrapped_result(None, 0, 8512, label,
+            lambda *_: [(label,.95),("000。",.95),(label,.97),(second,.99)])
+    assert attempt("000。") == (8512,502000,())
+    assert attempt("001。") is None
+    assert attempt("00。") is None
+    # A comma can look like a sentence terminator in the first two frames.
+    def acquired(head, lower, other):
+        def read(im, boxes):
+            if tuple(boxes)==cards.wrapped_boxes(0):
+                return [(label,.95),(lower,.95),(label,.97),(other,.94)]
+            return [(head,.96) if b[1]==109 else ("",0.) for b in boxes]
+        return cards.observe(None,"pub",9,read,lambda *_:True,{},{}).offers[0]["amount"]
+    assert acquired(label.replace(", 一","。"),"700。","700。") == 502700
+    assert acquired(label.replace(", 一","。"),"700。","701。") is None
+    assert acquired(label.replace(", 一","。"),"","") == 502
+    assert acquired(label.replace(", 一","。 一"),"700。","700。") == 502700
+
+
+
+def test_receipt_attribution():
+    from reader import Reader
+    from clue_feedback import Feedback
+    from receipts import Receipts
+    from game_rules import CATS
+    with patch('reader.RapidOCR'):
+        r = Reader()
+    r.phase = 'buy'
+    r.epoch = ('buy',1)
+    first=dict(id=2603, given=True, source="buy")
+    second=dict(id=2702, given=True, source="buy")
+    r.book.entries['buy',1,2603]=first
+    assert r.book.active_purchase([second,first])==[second]
+    r.book.entries['buy',1,2702]=second
+    assert r.book.active_purchase([first,second])==[second]
+    r.phase='pub'
+    r.epoch=('pub',3)
+    r.clue=2301
+    skill=[dict(x=i,y=0,w=1,h=1,q="A",c=CATS[0]) for i in range(4)]
+    public=dict(x=7,y=4,q="A",w=1,h=1)
+    assert r.reveal_info(skill+[public])['reveal']['items']==[public]
+    assert not r.reveal_info(skill)['reveal']['items']
+    r.clue=2004
+    prior=[dict(t,itemId=i) for i,t in enumerate(skill)]
+    entry=dict(pictureMarks=skill[2:])
+    Receipts.complete_pictures(entry,dict(items=skill),4)
+    assert len(entry['pictureMarks'])==2
+    Receipts.complete_pictures(entry,dict(items=prior),4)
+    assert len(entry['pictureMarks'])==4
+    r.clue=2402
+    r.phase_base=prior
+    fresh=[dict(t,x=t['x']+5) for t in skill[:2]]
+    assert r.reveal_info(prior+fresh)['reveal']['items']==fresh
+    r.book=Receipts()
+    r.book.entries['buy',2,7003]=dict(id=7003)
+    r.room=True
+    r.phase="buy"
+    r.lastRound=2
+    r.clue=7003
+    r.audit=dict(round=2,outline_pending=7003)
+    r.p=dict(q=[1,2,3,4])
+    r.box=dict(q=[2,3,4,5])
+    feed=Feedback()
+    view=dict(mode="read",q=r.box['q'])
+    feed.observe(r,view,str)
+    assert view["clueUpdate"]["status"]=="待核格盘"
+    del r.audit["outline_pending"]
+    feed.observe(r,view,str)
+    assert view["clueUpdate"]["status"]=="未读到对应轮廓"
+
+
+def test_largest_title_single_character_wrap():
+    from recognition.cards import wrapped_largest_title, observe
+    from game_rules import CARDS
+    import numpy as np
+
+    def parse(top, low, key=None, read=None):
+        return wrapped_largest_title(None, 2, key, top, low, read)
+
+    head = "随机显示1件占格最多藏品的轮廉、品质和品"
+    assert parse((head, .92), ("类。", .91)) == 15007
+    assert parse((head, .92), ("。", .44)) == 15007
+    assert parse((head, .72), ("", 0)) is None
+    assert parse((head, .92), ("其他信息", .95)) is None
+    short = ("随机显示1件占格最多藏品的品质和品", .96)
+    assert parse(short, ("类。", .91), 15008) == 15008
+    conflict = ("随机显示1件占格最多健品的驼率，品质和品", .85)
+    def retry(im, boxes):
+        assert boxes == [(599, 301, 809, 322)]
+        return [(head, .89)]
+    assert parse(conflict, ("", 0), 15008, retry) == 15007
+    assert parse(conflict, ("", 0), 15008, lambda *_: [conflict]) is None
+    for k, card in CARDS.items():
+        if k != 15007:
+            assert parse((card["label"], .99), ("", 0)) is None
+    for slot in range(3):
+        tops = [("随机显示1件占格最多藏品的轮廓。", .99),
+                ("随机显示5件藏品的品质。", .99)]
+        tops.insert(slot, (head, .92))
+        def read(im, boxes):
+            return [tops[(y - 109) // 96] if x == 598 and y in (109, 205, 301)
+                    else ("。", .44) if x == 598 else ("6,000", .99)
+                    for x, y, _, _ in boxes]
+        audit = {}
+        menu = observe(np.zeros((480, 852, 3), np.uint8), "buy", 5, read,
+                       lambda im, i: False, {}, audit)
+        expected = [15001, 2105]
+        expected.insert(slot, 15007)
+        assert [c["id"] for c in menu.offers] == expected
+        assert all(c["price"] == 6000 for c in menu.offers)
+        assert audit["wrapped_largest_slot"] == slot + 1
+
+
 if __name__ == "__main__":
+    test_largest_title_single_character_wrap()
+    test_receipt_attribution()
+    test_wrapped_acquired()
     test_live_menu()
     test_leader()
     test_category_review()

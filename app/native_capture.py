@@ -110,12 +110,13 @@ class WindowFeed:
                 im=cv.cvtColor(b,cv.COLOR_BGRA2BGR)
                 im[463:480,710:852]=0
                 if self.serial==serial:
+                    original=None
                     if self.settlement_observer is not None:
                         try:
-                            self.settlement_observer(now, im, a[y:y+ht,x:x+wid])
+                            original=self.settlement_observer(now, im, a[y:y+ht,x:x+wid])
                         except Exception as error:
                             self.geometry["settlementError"]=type(error).__name__
-                    self.error=None;self.packet=(now,im,guards(im));self.event.set()
+                    self.error=None;self.packet=(now,im,guards(im),original);self.event.set()
             except Exception as exc:self.error=type(exc).__name__
         @capture.event
         def on_closed():

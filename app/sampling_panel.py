@@ -1,12 +1,18 @@
 def settings(self,prefs,vision=None,manual=False):
     from hud import WHITE, ASH, AQUA, YELLOW
-    self.txt(19,147,'小窗不透明度',13,WHITE,'bold')
+    from decision.bid_preference import LABELS
+    self.txt(19,147,'终拍偏好',13,WHITE,'bold')
+    mode=prefs.get('bidPreference','return')
+    hint={'return':'追求局均收益','balanced':'兼顾收益和波动','steady':'少冒险，可能少赚'}
+    self.txt(87,147,hint[mode],12,ASH,'bold',124)
+    for i,(key,label) in enumerate(LABELS.items()):
+        self.button(219+132*i,135,126,('choose','bidPreference',key),label,'',mode==key,24)
+    self.txt(19,175,'不透明度',13,WHITE,'bold')
     for i,val in enumerate((75,90,100)):
-        self.button(219+132*i,135,126,('choose','alpha',val),f'{val}%','',val==prefs['alpha'],24)
+        self.button(88+65*i,163,60,('choose','alpha',val),f'{val}%','',val==prefs['alpha'],24)
     sound=prefs.get('sound',True)
-    self.txt(19,175,'提示音',13,WHITE,'bold')
-    self.button(219,163,126,'sound','已开启' if sound else '已关闭','',sound,24)
-    self.button(351,163,258,'preview','试听 · '+prefs.get('preview','选购'),'',False,24)
+    self.button(297,163,118,'sound','提示音开' if sound else '提示音关','',sound,24)
+    self.button(422,163,187,'preview','试听 · '+prefs.get('preview','选购'),'',False,24)
     label=grid_runtime_label(vision)
     self.txt(19,201,'格盘识别',13,ASH)
     self.txt(91,201,label,13,AQUA if label.startswith('GPU') else YELLOW,'bold',510)
@@ -38,7 +44,11 @@ def grid_runtime_label(vision):
     if vision.get('runtime')=='cuda':
         label='GPU · '+(vision.get('device') or 'CUDA')
     elif vision.get('runtime')=='numpy-cpu':
-        label='CPU · CUDA 不可用' if vision.get('cudaError') else 'CPU'
+        why={'driver':'未检测到 CUDA 驱动','no_device':'未检测到 CUDA 设备',
+             'memory':'显存不足','driver_version':'CUDA 驱动不兼容',
+             'kernel':'显卡或驱动不支持当前内核','self_test':'GPU 自检未通过',
+             'runtime':'GPU 运行异常','forced_cpu':'已指定 CPU'}.get(vision.get('fallback'))
+        label='CPU · '+why if why else 'CPU · CUDA 不可用' if vision.get('cudaError') else 'CPU'
     else:return '待确认'
     if vision.get('error'):return label+' · 识别异常'
     return label+(' · 已识别' if vision.get('used') else ' · 待识别')

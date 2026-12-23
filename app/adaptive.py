@@ -7,10 +7,11 @@ MODES = ("balanced", "smooth", "quality", "custom")
 
 
 def preferences(path):
-    defaults=dict(alpha=90,paused=False,sound=True,sampling="balanced",maximum=60)
+    from decision.bid_preference import LABELS
+    defaults=dict(bidPreference="return",alpha=90,paused=False,sound=True,sampling="balanced",maximum=60)
     try:
         src=json.loads(path.read_text(encoding='utf8'))
-        for k,allowed in dict(alpha=[75,90,100],paused=[True,False],sound=[True,False],sampling=MODES,maximum=range(1,61)).items():
+        for k,allowed in dict(bidPreference=LABELS,alpha=[75,90,100],paused=[True,False],sound=[True,False],sampling=MODES,maximum=range(1,61)).items():
             if type(src.get(k))==type(defaults[k]) and src[k] in allowed:defaults[k]=src[k]
     except (OSError,ValueError,KeyError,TypeError,AttributeError):pass
     return defaults
@@ -28,17 +29,20 @@ class Device:
     @property
     def key(self):
         return (
-            f"{self.logical}-{self.physical}-{self.efficient}-{self.ram}-{self.mask:x}"
+            f"normal-{self.logical}-{self.physical}-{self.efficient}-{self.ram}-{self.mask:x}"
         )
 
 
 def describe(rows, allowed, logical, ram, free):
     # Unknown topology or multiple CPU groups: avoid imposing affinity.
     cores = {}
+    # A parked CPU still belongs to the process. Parking changes while the
+    # machine idles. Sampling this flag at launch would pin the pool size,
+    # affinity and learned device identity to one transient power state.
     live = [
         (i, k, c)
-        for i, k, c, parked in rows
-        if not parked and 0 <= i < 64 and allowed & (1 << i)
+        for i, k, c, _parked in rows
+        if 0 <= i < 64 and allowed & (1 << i)
     ]
     if not live or len(set(i for i, _, _ in live)) != len(live) or logical > 64:
         physical = max(1, min(logical, allowed.bit_count() or logical) // 2)
@@ -51,8 +55,8 @@ def describe(rows, allowed, logical, ram, free):
         hybrid = any(c > low for i, c in cores.values())
         mask = sum(1 << i for i, c in cores.values() if hybrid and c == low)
         slow = mask.bit_count()
-    # Reserve foreground cores and memory. A manual cap never overrides these.
-    usable = slow or max(1, physical - max(1, (physical + 3) // 4))
+    # Limit concurrent jobs for UI and RAM headroom, independent of CPU class.
+    usable = max(1, physical - max(1, (physical + 3) // 4))
     maximum = max(1, min(usable, (free - 1536) // 384, 60))
     return Device(logical, physical, slow, mask, ram, maximum)
 
