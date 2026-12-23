@@ -408,10 +408,20 @@ class Viewer:
         self.root.after((20 if self.retry_price else 55) if self.fore else 350,self.refresh)
 
 def main():
+    cutoff=time.time_ns()
     root=tk.Tk()
     viewer=Viewer(root)
     viewer.refresh()
-    root.mainloop()
+    from profile_upgrade import pack_history
+    stop = threading.Event()
+    worker = threading.Thread(target=pack_history, name="history-upgrade",
+                              args=(HOME / "logs", stop, lambda: viewer.rounds.active, cutoff))
+    worker.start()
+    try:
+        root.mainloop()
+    finally:
+        stop.set()
+        worker.join()
     return viewer.code
 
 if __name__=='__main__':

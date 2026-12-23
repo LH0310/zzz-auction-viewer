@@ -112,12 +112,20 @@ $d.Dispose()`
 	return string(out), nil
 }
 
+func dataDirectory(parent, local string) string {
+	if parent == "" || strings.EqualFold(filepath.Clean(parent), filepath.Join(local, "AuctionViewerReleases")) {
+		return local
+	}
+	return filepath.Join(parent, "data")
+}
+
 func mainTask() error {
+	installOnly := flag.Bool("install-only", false, "完成安装和资料迁移后退出")
 	check := flag.Bool("check", false, "仅自检")
 	choose := flag.Bool("choose", false, "重新选择安装位置")
 	dir := flag.String("install-dir", "", "安装位置的绝对路径")
 	flag.Parse()
-	if (*choose && *dir != "") || flag.NArg() > 1 || (flag.NArg() == 1 && (*check || !strings.EqualFold(filepath.Ext(flag.Arg(0)), ".json"))) {
+	if (*installOnly && (*check || flag.NArg() != 0)) || (*choose && *dir != "") || flag.NArg() > 1 || (flag.NArg() == 1 && (*check || !strings.EqualFold(filepath.Ext(flag.Arg(0)), ".json"))) {
 		return errors.New("请指定一个安装位置和至多一个诊断 JSON 文件")
 	}
 	for _, k := range []string{"AUCTION_PEER", "AUCTION_SAVE_IMAGES", "AUCTION_PERF_LOG"} {
@@ -128,13 +136,17 @@ func mainTask() error {
 		return err
 	}
 	pref := filepath.Join(local, "AuctionViewer-install.txt")
+	data, e := os.ReadFile(pref)
+	if e != nil && !os.IsNotExist(e) {
+		return e
+	}
+	previous := strings.TrimSpace(string(data))
+	if previous != "" && !filepath.IsAbs(previous) {
+		return errors.New("保存的安装位置无效")
+	}
 	base := *dir
 	if base == "" && !*choose {
-		data, e := os.ReadFile(pref)
-		if e != nil && !os.IsNotExist(e) {
-			return e
-		}
-		base = strings.TrimSpace(string(data))
+		base = previous
 		if base == "" && *check {
 			base = local
 		}
@@ -154,10 +166,7 @@ func mainTask() error {
 		parent = filepath.Join(parent, "AuctionViewerReleases")
 	}
 	fmt.Println("安装目录", parent)
-	dataRoot := filepath.Join(parent, "data")
-	if strings.EqualFold(parent, filepath.Join(local, "AuctionViewerReleases")) {
-		dataRoot = local
-	}
+	dataRoot := dataDirectory(parent, local)
 	if err = os.Setenv("AUCTION_DATA_ROOT", dataRoot); err != nil {
 		return err
 	}
@@ -198,13 +207,26 @@ func mainTask() error {
 	} else if err != nil {
 		return err
 	}
-	if err = run(dest, "check.py", "--assets"); err != nil {
+	verify := []string{"check.py", "--assets"}
+	if !*check && flag.NArg() == 0 {
+		oldRoot := dataDirectory(previous, local)
+		if !strings.EqualFold(oldRoot, dataRoot) {
+			verify = []string{"check.py", "--migrate", oldRoot}
+		} else if !strings.EqualFold(local, dataRoot) {
+			// Builds 178 and 179 remembered custom locations without importing the old default.
+			verify = []string{"check.py", "--upgrade-default", local}
+		}
+	}
+	if err = run(dest, verify...); err != nil {
+		if len(verify) == 3 {
+			return fmt.Errorf("资料检查或迁移失败，未更改安装位置。请确认旧盘已连接，退出旧助手后重试：%w", err)
+		}
 		return err
 	}
 	if *check {
 		return run(dest, "check.py")
 	}
-	if remember {
+	if remember && flag.NArg() == 0 {
 		tmp, e := os.CreateTemp(local, "AuctionViewer-install-*.tmp")
 		if e != nil {
 			return e
@@ -232,6 +254,9 @@ func mainTask() error {
 		var line string
 		fmt.Scanln(&line)
 		return err
+	}
+	if *installOnly {
+		return nil
 	}
 	fmt.Println("正在启动拍卖助手…")
 	cmd := exec.Command(filepath.Join(dest, "runtime", "pythonw.exe"), "-B", "-E", "-s", "-X", "utf8", filepath.Join(dest, "app", "desktop.py"))
