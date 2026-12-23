@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import re
 from recognition.fields import price_boxes, price_pair, split_number
 from game_rules import CARDS, CATS
-from .legacy import match, norm, value, skill, category
+from .legacy import CARD_TITLES, match, norm, value, skill, category
 from .numbers import money
 from .clue_amount import answer_from_lines
 from .history_panel import identify, PRICES
@@ -234,7 +234,7 @@ def retry_private_title(im, slot, read):
             texts.insert(0,title+norm(extra))
         # Require a complete known label on both crops. A common prefix
         # alone is unsafe for cards with different reveal counts.
-        ids={k for text in texts if (k:=match(text)) in CARDS and norm(CARDS[k]["label"])==text}
+        ids={k for text in texts if (k:=match(text)) in CARDS and CARD_TITLES.get(k)==text}
         if len(ids)!=1:return None
         votes.append(ids.pop())
     return votes[0] if votes[0]==votes[1] else None
