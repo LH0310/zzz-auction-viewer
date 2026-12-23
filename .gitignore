@@ -82,6 +82,7 @@
 !/app/recognition/livebid.py
 !/app/recognition/lot.py
 !/app/recognition/numbers.py
+!/app/recognition/numeric.py
 !/app/recognition/overlays.py
 !/app/recognition/pictures.py
 !/app/recognition/reveal_guard.py
