@@ -83,9 +83,7 @@ def test_archive():
         result = replay(event, original=True)
         assert result["inputMatches"] and result["reads"][2]["hero"] != 12345
         assert result["reads"][2]["phase"] == "history", result["reads"]
-        import sys
-        with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]), *sys.path]):
-            from verify_vision import check_incidents
+        from replay_failures import check_incidents
         labels = rec.root / "expected.json"
         name = str(event.parent.relative_to(rec.root))
         labels.write_text(json.dumps({name: {"phase": "history"}}))

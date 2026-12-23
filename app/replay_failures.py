@@ -76,6 +76,31 @@ def replay(event, *, original=False):
     }
 
 
+def check_incidents(folder):
+    """Only reviewed trigger-frame fields are labels. Archived OCR may be wrong."""
+
+    manifest = folder / "expected.json"
+    if not folder.exists():
+        print("SKIP incident labels", manifest)
+        return
+    cases = json.loads(manifest.read_bytes())
+    if not isinstance(cases, dict) or not cases:
+        raise ValueError("Expected a nonempty incident mapping")
+    for name, expected in cases.items():
+        event = (folder / name / "event.json").resolve()
+        if not event.is_relative_to(folder.resolve()) or not isinstance(expected, dict) or not expected:
+            raise ValueError(f"Invalid incident label: {name}")
+        result = replay(event, original=True)
+        if result["inputMatches"] is False or any("error" in r for r in result["reads"]):
+            raise AssertionError(f"{name}: invalid pixels or reader error")
+        trigger, = [r for r in result["reads"] if r["seq"] == result["seq"]]
+        actual = json.loads(json.dumps(trigger))
+        for key, value in expected.items():
+            if key == "seq" or key not in actual or actual[key] != value:
+                raise AssertionError(f"{name}: {key} expected {value!r}, got {actual.get(key)!r}")
+    print("Reviewed incidents passed:", len(cases))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path, help="event.json 或存档文件夹")
