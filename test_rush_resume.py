@@ -128,6 +128,26 @@ def test_grid_pause():
     restored=resume_grid(r,ev)
     assert restored["ess"]==100 and "_purchase" not in restored and "_quotes" not in restored
     assert r.suspended_grid is None and "_purchase" in post
+    # A partial bid scan can keep all the raw contours while losing IDs.
+    # Never request a new solve until the independently confirmed key changes.
+    r.phase="bid"
+    r.p=post
+    stream.request_work(r,ev,signature(post),None)
+    epoch=stream.epoch.value
+    stream.latest=(epoch,dict(progress=dict(batches=49)))
+    r.current=r.tiles[:1]
+    r.issue="正在确认新轮廓和品类"
+    r.audit=dict(unstable_grid=r.issue)
+    for _ in range(2):
+        view=r.update(None)
+        assert not view.get("q") and not view.get("cap") and r.p is None
+        assert r.key==ev.key and stream.epoch.value==epoch
+    r.current=r.tiles
+    r.issue=None
+    r.audit={}
+    assert resume_grid(r,ev)["ess"]==100
+    assert stream.latest[1]["progress"]["batches"]==49
+    assert r.audit["grid_resumed"]
     for other in [Evidence.capture("CB",r.tiles,{8206:1},(0,0.)),
                   Evidence.capture("CB",r.tiles[:1],r.facts,(0,0.)),
                   Evidence.capture("CB",r.tiles,r.facts,(0,0.),confirmed=False)]:
@@ -138,7 +158,62 @@ def test_grid_pause():
     assert resume_grid(r,ev) is None
 
 
+def test_suspended_transition():
+    # 20261223-001950: a spurious 12x1 bar during rush was rejected,
+    # leaving the verified board intact while the room changed scenes.
+    import time
+    import numpy as np
+    from unittest.mock import patch
+    from box_stream import Stream
+    from presentation import PriceAxis
+    from reader import Reader
+    from refine import resume_grid
+
+    r=Reader()
+    with patch("box_stream.threading.Thread.start"):
+        stream=r.stream=Stream(2)
+    r.started=r.room=True
+    r.venue,r.lastRound,r.hero,r.phase=r.bank.room,2,11,"buy"
+    r.transition_until=time.monotonic()+15
+    r.facts={8104:35,8402:25000}
+    r.current=r.tiles=[dict(x=7,y=8,q="C",c="音像文件",w=3,h=2),dict(x=6,y=7,q="Z")]
+    ev=Evidence.capture("",r.tiles,r.facts,(0,0.),confirmed=False)
+    r.key=ev.key
+    r.continuation_scope=r.venue,r.hero,r.lastRound,r.key
+    post=dict(v=np.array([7000000,8200000,9000000]),w=np.array([.2,.5,.3]),
+              q=[7000000,8200000,8200000,9000000],ess=120,layouts=30,
+              progress=dict(batches=42),_purchase=("expired",{}))
+    PriceAxis.prepare(post,None)
+    r.p=post
+    stream.request_work(r,ev,signature(post),None)
+    epoch=stream.epoch.value
+    stream.latest=(epoch,post)
+    r.issue='尺寸与物品表不符，重新读取轮廓'
+    r.audit=dict(unstable_grid=r.issue)
+    r.update(None)
+    assert r.p is None and r.suspended_grid
+    r.phase='idle'
+    r.issue=None
+    with patch.object(r,'update',side_effect=AssertionError("idle re-solve")):
+        for _ in range(30):
+            r.audit={}
+            view=r.bridge(None,time.monotonic())
+            assert view['q']==post['q'] and view['readOnly'] and view['progress']['batches']==42
+            assert not set(view).intersection({'slot','cards','cap','_purchase','risk'})
+            assert r.p is r.box is None and r.suspended_grid and stream.epoch.value==epoch
+        r.current=r.tiles[:1]
+        assert not r.bridge(None,time.monotonic()).get('q')
+        r.current=r.tiles
+        r.facts[8104]=36
+        assert r.bridge(None,time.monotonic()) is None
+        r.facts[8104]=35
+    r.phase='buy'
+    r.audit={}
+    assert resume_grid(r,ev)['q']==post['q']
+
+
 if __name__=="__main__":
+    test_suspended_transition()
     test_grid_pause()
     test_transition()
     test_same_draw()

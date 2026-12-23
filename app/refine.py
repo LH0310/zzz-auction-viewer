@@ -176,7 +176,7 @@ def priority_card(menu, aggregate, fees):
         return None
     stats=[]
     for k,fee in zip(menu[1],fees):
-        if not fee or k not in aggregate:return None
+        if fee is None or k not in aggregate:return None
         values=aggregate[k][3]
         if len(values)<3:return None
         mean,se=estimate_deltas(values)
@@ -268,7 +268,8 @@ class Refinement:
         ids = tuple(k for k, _, _ in rows)
         menu = None
         if (reader.phase in ("buy","lot") and len(ids) == len(set(ids)) == 3
-                and all(k in CARDS for k in ids) and not any(c.get("given") for c in offers)):
+                and all(k in CARDS for k in ids)
+                and (not any(c.get("given") for c in offers) or reader.audit.get("second_purchase"))):
             # Price is paid only after winning. Competitor raises cannot
             # change the value of a clue or restart a pending sample.
             menu = (reader.lastRound, quote_ids(reader.phase, rows, reader.tiles), reader.reach, reader.spent or 0, reader.phase)
@@ -549,7 +550,8 @@ def suspend_grid(reader):
     """Keep a verified joint solve privately until the visible key is checked."""
     if reader.grid_disputed:
         reader.suspended_grid = None
-    elif reader.p and reader.tiles and not reader.current and matching_stream(reader):
+    elif (reader.p and reader.tiles and matching_stream(reader)
+          and (not reader.current or reader.audit.get("unstable_grid"))):
         reader.suspended_grid = (reader.stream.match, reader.continuation_scope, reader.p)
     reader.p = reader.box = None
 

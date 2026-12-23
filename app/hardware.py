@@ -52,18 +52,11 @@ def vision(decoder,baseline=0):
     elif os.getenv('AUCTION_GRID_RUNTIME','').lower()=='cpu':
         out['fallback']='forced_cpu'
     else:
-        error=decoder.cuda_error or ''
-        code=re.fullmatch(r'cu[A-Za-z0-9_]+ (\d{1,5})',error)
-        if code:
-            out['cudaCode']=int(code[1])
-        reason={2:'memory',35:'driver_version',100:'no_device',209:'kernel',222:'kernel',
-                803:'driver_version',804:'driver_version'}.get(out.get('cudaCode'))
-        if not reason:
-            if getattr(decoder,'cuda_failed_live',False):reason='runtime'
-            elif error in ('OSError','FileNotFoundError'):reason='driver'
-            elif error in ('CUDA parity','CUDA glyph parity','PTX checksum','CUDA rim parity'):reason='self_test'
-            else:reason='initialization' if error else 'not_initialized'
-        out['fallback']=reason
+        from contour_v2 import cuda_fallback
+        reason,code=cuda_fallback(decoder.cuda_error,out["liveFallback"])
+        out["fallback"]=reason
+        if code is not None:
+            out["cudaCode"]=code
     return sanitize(out)
 
 

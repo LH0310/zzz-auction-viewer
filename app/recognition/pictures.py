@@ -1,5 +1,7 @@
 """Recheck confirmed outlines after a visible reveal. Log scores, never pixels."""
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+import os
 
 import cv2 as cv
 import numpy as np
@@ -72,6 +74,27 @@ def pose_search(tile, t, report):
     report["reason"]="ambiguous"
 
 
+def paired_pose(tile, t, j, scores):
+    """Break a close global tie only when the rival has a different footprint.
+
+    Require two global projection winners and the same independently cropped
+    catalogue pose. The live reviewer still requires three matching frames.
+    """
+    from item_fingerprint import catalog_score
+    grade, category, w, h, _ = ITEMS[j]
+    if (grade != "S" or w*h != 2 or (grade,w,h) != (t["q"],t["w"],t["h"])
+            or t.get("c") not in (None, category)):
+        return
+    peers = [i for i,row in enumerate(ITEMS) if i != j and row[0] == grade
+             and tuple(row[2:4]) == (w,h)]
+    for row in scores:
+        if row.argmax() != j or row[j] < .84 or row[j]-row[peers].max(initial=0) < .06:
+            return
+    leader, score, gap, peer = catalog_score(tile, grade)
+    if leader == j and score >= .86 and gap >= .005 and peer >= .11:
+        return j, round(score,4), round(gap,4)
+
+
 def inspect_pictures(grid, targets, cache, diagnostics=None):
     from recognition.overlays import rim_ok
     from item_fingerprint import (locate, similarities, best_score, accept_score,
@@ -115,13 +138,17 @@ def inspect_pictures(grid, targets, cache, diagnostics=None):
     return found
 
 
-def displayed_pictures(tiles, identity, offers, phase, confirmed, audit):
+def displayed_pictures(tiles, identity, offers, phase, confirmed, audit, *, largest_skill=False):
     """A flipped public card can have unreadable text. Never invent a receipt."""
     from item_fingerprint import locate
     unknown = phase == "pub" and any(o.get("given") and not o.get("id")
                                     and o.get("source", phase) == phase for o in offers)
     if not (unknown or confirmed):
-        return []
+        # Vivian can turn over a largest item without a card receipt.
+        # Do not infer its identity from the skill or select between ties.
+        if not largest_skill:
+            return []
+        tiles = largest_targets(tiles)
     # Require independent agreement between the live artwork component and
     # the stable board. A previously known outline can also turn face up.
     boxes = {(locate(t),t.get("q")) for t in identity.boxes}
@@ -134,6 +161,26 @@ def displayed_pictures(tiles, identity, offers, phase, confirmed, audit):
     return [t for t in visible if locate(t) not in identity.locked]
 
 
+# Keep the capture loop nonblocking. Use at most one additional thread for
+# a multi-item reveal. Each lane owns its cache, even when a task raises.
+_assist = ThreadPoolExecutor(1, thread_name_prefix="picture-assist")
+
+
+def review_batch(grid, targets, cache, extra_cache, diagnostics):
+    if len(targets) < 3 or (os.cpu_count() or 1) < 4:
+        return inspect_pictures(grid, targets, cache, diagnostics)
+    split = (len(targets) + 1) // 2
+    tail = []
+    future = _assist.submit(inspect_pictures, grid, targets[split:], extra_cache, tail)
+    try:
+        hits = inspect_pictures(grid, targets[:split], cache, diagnostics)
+    finally:
+        more = future.result()
+    diagnostics.extend(tail)
+    hits.update(more)
+    return hits
+
+
 class PictureReview:
     """Follow verified reveal locations briefly across menu boundaries."""
     def __init__(self):
@@ -141,6 +188,7 @@ class PictureReview:
         self.frames = deque(maxlen=5)
         self.early = deque(maxlen=3)
         self.cache = {}
+        self.extra_cache = {}
         self.future = None
         self.votes = {}
         self.targets = {}
@@ -207,7 +255,13 @@ class PictureReview:
         if now-self.last >= .075:
             self.last = now
             self.frames.append((grid.copy(),targets))
-        if not self.future and self.frames:
-            pic,targets = self.frames.popleft()
-            self.diagnostics = []
-            self.future = picture_worker().submit(inspect_pictures,pic,targets,self.cache,self.diagnostics)
+        while not self.future and self.frames:
+            # Earlier frames can still contain an expensive search for
+            # artwork that has since reached the three-vote threshold.
+            pic,queued = self.frames.popleft()
+            queued = [t for t in queued if locate(t) not in identity.locked
+                      and locate(t) not in identity.disputed]
+            if queued:
+                self.diagnostics = []
+                self.future = picture_worker().submit(
+                    review_batch,pic,queued,self.cache,self.extra_cache,self.diagnostics)

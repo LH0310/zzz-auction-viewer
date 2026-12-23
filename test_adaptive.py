@@ -16,7 +16,12 @@ def test_policy():
         (i, i - 8, 0, 0) for i in range(16, 28)
     ]
     d = describe(hybrid, (1 << 28) - 1, 28, 32, 14000)
-    assert (d.physical, d.efficient, d.maximum) == (20, 12, 12)
+    assert (d.physical, d.efficient, d.maximum) == (20, 12, 15)
+    # At idle Windows parked eight of twelve E-cores on a 14700F. The
+    # adaptive pool is created once, so its ceiling must still be fifteen.
+    idle = [(i, k, c, int(i >= 20)) for i, k, c, _ in hybrid]
+    assert describe(idle, (1 << 28) - 1, 28, 32, 14000) == d
+    assert describe(idle, (1 << 20) - 1, 28, 32, 14000).maximum == 9
     for cores in (2, 4, 6, 8, 16):
         rows = [(i, i // 2, 0, 0) for i in range(cores * 2)]
         dev = describe(rows, (1 << (cores * 2)) - 1, cores * 2, 16, 8000)
@@ -24,6 +29,8 @@ def test_policy():
     assert describe([], 0, 4, 4, 1200).maximum == 1
     assert describe(hybrid, 0xFFFF, 28, 32, 14000).maximum == 6
     assert describe(hybrid, (1 << 28) - 1, 28, 32, 2000).maximum == 1
+    from dataclasses import replace
+    d = replace(d, maximum=12)  # exercise the original 12-worker feedback profile
     with TemporaryDirectory() as folder:
         path = Path(folder) / "sampling.json"
         a = Adaptive(d, path)
@@ -56,6 +63,20 @@ def test_policy():
 
 
 def test_weights():
+    import os
+    from unittest.mock import patch
+    from valuation.accelerator import driver_present
+
+    with TemporaryDirectory() as tmp, patch.dict(os.environ, SystemRoot=tmp):
+        system = Path(tmp) / "System32"
+        system.mkdir()
+        assert not driver_present()
+        (system / "nvcuda.dll").touch()
+        assert not driver_present()
+        (system / "nvml.dll").touch()
+        assert driver_present()
+    assert not available_gpu({"total": 3000, "usage": 50})
+
     info = dict(total=4000, used=500, usage=82)
     assert available_gpu(info) and not available_gpu(dict(info, usage=99))
     assert not available_gpu(dict(info, used=3900)) and not available_gpu({})

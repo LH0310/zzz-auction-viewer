@@ -93,6 +93,42 @@ def select(reader, closed, tiles):
     return scene
 
 
+def capture_live(reader, closed, tiles, covered):
+    """Single evidence boundary for both desktop readers and every live solver."""
+    from selection_evidence import apply_reveals
+    from .service import Evidence, calibration_bias, canonical_facts, confirmed_grid
+
+    audit = reader.audit
+    bias = calibration_bias(reader.phase, reader.lastRound, reader.hero, closed,
+                            reader.grid_disputed, audit, reader.bias)
+    # The fast partition solver needs actual footprints for each closed
+    # grade. Keep proven zeros in closed for the general placement sampler.
+    empty_grades = set(closed).difference(t.get("q") for t in tiles)
+    confirmed = not empty_grades and bool(reader.skill.confirmed) and confirmed_grid(
+        closed, tiles, reader.grid_disputed, audit
+    )
+    if covered:
+        reveal = Evidence.reveal_from_key(reader.key)
+    else:
+        reveal = apply_reveals(reader, tiles, reader.observe_selection(tiles))
+    evidence = capture(reader, closed, tiles, bias, confirmed, reveal)
+    audit.pop("skill_categories", None)
+    audit.pop("random_grades", None)
+    audit.update(evidence.reveal.fields(audit.get("complete_reveals", ())))
+    audit["valuation_input"] = dict(
+        closed=evidence.closed, confirmed=evidence.confirmed, scene=evidence.scene
+    )
+    if reader.duplicates:
+        reader.duplicates = {
+            k for k in reader.duplicates if k in reader.facts and
+            canonical_facts({i:v for i,v in reader.facts.items() if i!=k}, tiles, closed, evidence.reveal)
+            == evidence.facts
+        }
+        if reader.duplicates:
+            audit["redundantFacts"] = sorted(reader.duplicates)
+    return evidence
+
+
 def capture(reader, closed, tiles, bias, confirmed, reveal):
     """A phase is a calibration opportunity only when the evidence changes."""
     from .service import Evidence

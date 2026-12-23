@@ -13,7 +13,7 @@ from itertools import accumulate
 from bisect import bisect_right
 
 import numpy as np
-from game_rules import CARDS, CATS, GRADES
+from game_rules import CARDS, CATS, GRADES, grade_signals, clue_member
 
 # In 50-coin catalogue units. Share one monetary search bound across
 # the rolling count forecast, the oriented prefix and the residual solve.
@@ -28,16 +28,7 @@ class Scope:
     mean: float | None = None
 
     def includes(self, item):
-        g, c, w, h, _ = item
-        return (
-            self.axis == 1
-            or self.axis == 2
-            and g == GRADES[self.number - 1]
-            or self.axis == 3
-            and c == CATS[self.number - 1]
-            or self.axis == 5
-            and w * h == self.number
-        )
+        return clue_member(self.axis, self.number, item)
 
     def goal(self, n):
         """Return catalogue units compatible with a displayed two-decimal mean."""
@@ -55,7 +46,8 @@ class Scope:
 
 
 class Plan:
-    def __init__(self, facts):
+    def __init__(self, facts, *, retry_memberships=False):
+        self.retry_memberships = retry_memberships
         self.facts = dict(sorted(facts.items()))
         specs = defaultdict(dict)
         self.prices = []
@@ -122,6 +114,57 @@ class Plan:
                 weights *= bank.signal(k) == amount
         return weights
 
+    def independent_high(self, tiles):
+        """The maximum implies both presence and an upper bound. A bound alone
+        must not turn on a price model calibrated for a hidden highest item.
+        """
+        high = self.facts.get(8001)
+        if not high or any(t.get("q") == high for t in tiles):
+            return False
+        i = GRADES.index(high)
+        return not any(v > 0 for v in grade_signals(self.facts, i))
+
+    def final_weights(self, bank, tiles, *, closed="", categories=(), at=None):
+        """Apply hard evidence after the last draw, including unpriced examples.
+
+        A region can split into several objects, so its observed rectangle
+        count cannot certify the grade count. Explicit category receipts on
+        the other hand are only admitted with individual footprints.
+        """
+        weights = self.likelihood(bank, final=True)
+        if closed:
+            for grade in closed:
+                members = [t for t in tiles if t.get("q") == grade]
+                if not any(t.get("region") for t in members):
+                    weights *= bank.n[GRADES.index(grade)] == len(members)
+        if categories:
+            from .disclosure import category_mask
+
+            weights *= category_mask(categories, bank, tiles)
+        if at is not None:
+            for t in tiles:
+                if "topCell" in t:
+                    from .bank import matches_top_cell
+
+                    weights *= matches_top_cell(bank, at, t["topCell"], t.get("c"), t.get("topAxes", "v"))
+                if "itemId" in t:
+                    weights *= ((at == t["x"] + 12*t["y"]) & (bank.ids == t["itemId"])).any(1)
+                elif categories and t.get("c") in categories:
+                    # Equal totals alone would allow a replacement elsewhere.
+                    code = CATS.index(t["c"]) + 1
+                    if t.get("w") and not t.get("dashed"):
+                        weights *= ((at == t["x"] + 12*t["y"]) & (bank.c == code)).any(1)
+                    else:
+                        # A marker can occupy any cell within the rectangle.
+                        from game_rules import ITEMS
+                        rows, cols = np.nonzero((at>=0) & (bank.c==code))
+                        xy = at[rows,cols].astype(int)
+                        sizes = np.asarray([i[2:4] for i in ITEMS])[bank.ids[rows,cols]]
+                        dx,dy = t["x"]-xy%12,t["y"]-xy//12
+                        valid = (dx>=0)&(dy>=0)&(dx<sizes[:,0])&(dy<sizes[:,1])
+                        weights *= np.bincount(rows[valid],minlength=len(weights))>0
+        return weights
+
     def describe(self, post, method):
         post["solver"] = method
         if self.axes:
@@ -152,7 +195,9 @@ class Plan:
         conditioned,method=self._scope_draws(witness,layout,at,tiles,weights,seed,None,None,assigned)
         matches=(tied & (conditioned.v==amount)).sum(axis=1)
         if ((matches==0)&(weights>0)).any():
-            raise ValueError("综合价格与已知藏品冲突")
+            # Failure of a sampled witness is not a proof about all boxes.
+            from .ordered import SearchExhausted
+            raise SearchExhausted("综合价格候选未通过核对")
         # Final validation multiplies by matches / ties. The conditional
         # proposal has already selected a witness, so pay sum(p_j) / ties.
         weights/=np.maximum(1,matches)
@@ -165,6 +210,15 @@ class Plan:
         if not self.scopes:
             return bank, "layout"
         valid = self.likelihood(bank, final=False) > 0
+        # Price assignments preserve the footprint. Discard impossible
+        # maximum-area owners before spending any budget on memberships.
+        bounded_area = False
+        if self.category:
+            from .bank import matches_top_cell
+            for tile in tiles:
+                if "a" in tile.get("topAxes", "") and "topCell" in tile:
+                    bounded_area = True
+                    valid &= matches_top_cell(bank, at, tile["topCell"], None, "a")
         weights[~valid] = 0
         if not weights.any():
             return bank, "empty"
@@ -205,7 +259,14 @@ class Plan:
                 # Failure to fit that working set consumes no random draws.
                 signed = scope.axis == 3 and scope.mean and not prepaid and len(ids) <= 12 * 896
                 answer = None
-                if signed:
+                # Preserve successful unmarked proposals. Select the smaller
+                # lattice only for a known spatial bottleneck or after a
+                # measured dry run on this exact streaming request.
+                if ((bounded_area or self.retry_memberships) and sampled
+                        and step and step == len(order)-1
+                        and all(s.axis == 2 for s in order[:step])):
+                    answer = conditioned_memberships(scope, slots, ids, at, assigned, weights, rng, seed)
+                elif signed:
                     answer = draw(scope, slots, ids, at, assigned, weights, rng,
                                   centered=True, probe=sampled, sparse=sampled)
                 if answer is not None:
@@ -291,6 +352,50 @@ def rank_draw(bank, layout, at, tiles, weights, seed, key, amount, rep=12, *, sl
 
 class Limit(Exception):
     """Search budget exhausted, distinct from a completed zero-mass search."""
+
+
+def conditioned_memberships(scope, slots, ids, at, assigned, weights, rng, seed):
+    """Integrate hidden category membership after the grade subtotal.
+
+    Choose whole layouts by their *post-grade* mass. The twelve replicas
+    retain their conditional weights. Split the exact signed lattice across
+    independent sets of rows, never split a constraint within one box.
+    """
+    from .mean_lattice import line
+    from .neutral import constrain
+    if not line(scope, ids.shape[1]):
+        return None
+    mass = weights.reshape(-1, 12).sum(1)
+    eligible = np.flatnonzero(mass > 0)
+    if not len(eligible):
+        return None
+    budget = min(144, max(48, len(mass)//12))
+    keep, total = constrain(eligible, mass[eligible], budget, seed+82823)
+    keep = np.asarray(keep)
+    scaled = weights.reshape(-1, 12)[keep] * (total / mass[keep])[:,None]
+    out = ids.copy()
+    ratio = np.zeros(len(ids))
+
+    def visit(blocks):
+        checkpoint()
+        rows = (blocks[:,None]*12 + np.arange(12)).ravel()
+        answer = draw(scope, slots, ids[rows], at[rows], assigned[rows], weights[rows],
+                      rng, centered=True, sparse=True, probe=True)
+        if answer is None:
+            if len(blocks) <= 2:
+                return False
+            mid = len(blocks)//2
+            return visit(blocks[:mid]) and visit(blocks[mid:])
+        out[rows], ratio[rows] = answer
+        return True
+
+    for i in range(0,len(keep),16):
+        if not visit(keep[i:i+16]):
+            # No partially solved subset may escape on a workspace miss.
+            return None
+    weights.fill(0)
+    weights.reshape(-1,12)[keep] = scaled
+    return out, ratio
 
 
 def reduce_memberships(groups, weights, rep, seed):

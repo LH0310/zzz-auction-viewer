@@ -258,6 +258,73 @@ def condition_visible(scopes, owner, visible, hidden, rate, deferred, ids, rng, 
     return True
 
 
+def cross_area(plan):
+    """Overlapping mean constraints with additional structural evidence."""
+    extra = set(plan.facts) - set(plan.prices) - set(range(8201, 8207))
+    return (
+        8002 not in plan.facts
+        and bool(extra)
+        and extra <= {8001, 8102, 8103, 8104, 8105, 8106}
+        and bool(plan.category)
+        and sum(s.mean is not None for s in plan.scopes) >= 2
+    )
+
+
+def _draw_cdf(cuts, rng):
+    # Roundoff with tiny evidence mass must never select a zero-mass tail.
+    u = np.minimum(rng.random(cuts.shape[1]) * cuts[-1], np.nextafter(cuts[-1], 0))
+    return (cuts <= u).sum(0)
+
+
+def fill_area(ids, weight, group, pool, rate, goal, count, rng):
+    """Condition the remaining independent Poisson draws on cells and count.
+
+    dp[n,a] includes the Poisson count probability. Backward sampling
+    draws each SKU once and leaves the joint evidence mass on the row.
+    """
+    if not 0 <= goal <= 120:
+        return
+    used = group[ids]
+    cells = goal - (AREA[ids] * used).sum(1)
+    mass = np.bincount(AREA[pool], weights=rate[pool])
+    sizes = np.flatnonzero(mass)
+    dp = np.zeros((goal + 1, goal + 1))
+    dp[0, 0] = np.exp(-mass.sum())
+    for n in range(1, goal + 1):
+        for s in sizes:
+            if s <= goal:
+                dp[n, s:] += dp[n - 1, :-s] * (mass[s] / n)
+    if count is None:
+        prob = dp.sum(0)[cells.clip(0)]
+    else:
+        n = count - used.sum(1)
+        prob = dp[n.clip(0, goal), cells.clip(0)] * ((n >= 0) & (n <= goal))
+    keep = np.flatnonzero((cells >= 0) & (prob > 0))
+    if not len(keep):
+        return
+    cells = cells[keep]
+    if count is None:
+        cuts = dp.cumsum(0)[:, cells]
+        n = _draw_cdf(cuts, rng)
+    else:
+        n = n[keep]
+    extra = np.full((len(n), int(n.max())), EMPTY, np.uint16)
+    for j in range(extra.shape[1]):
+        checkpoint()
+        rows = np.flatnonzero(n > j)
+        diff = cells[rows] - sizes[:, None]
+        cuts = np.cumsum(
+            mass[sizes, None] * dp[n[rows] - j - 1, diff.clip(0)] * (diff >= 0), axis=0
+        )
+        pick = sizes[_draw_cdf(cuts, rng)]
+        cells[rows] -= pick
+        for s in np.unique(pick):
+            choices = pool[AREA[pool] == s]
+            ix = rows[pick == s]
+            extra[ix, j] = rng.choice(choices, len(ix), p=rate[choices] / mass[s])
+    return np.column_stack((ids[keep], extra)), weight[keep] * prob[keep]
+
+
 def propose(layout, tiles, plan, seed, samples, closed=""):
     counts = {
         GRADES[k - 8202]: int(v) for k, v in plan.facts.items() if 8202 <= k <= 8206
@@ -271,7 +338,10 @@ def propose(layout, tiles, plan, seed, samples, closed=""):
     if (
         not plan.scopes
         or 8002 in plan.facts
-        or set(plan.facts) - set(plan.prices) - set(range(8201, 8207))
+        or (
+            set(plan.facts) - set(plan.prices) - set(range(8201, 8207))
+            and not cross_area(plan)
+        )
     ):
         return
     data = domains(layout, tiles, counts, closed)
@@ -310,6 +380,24 @@ def propose(layout, tiles, plan, seed, samples, closed=""):
         return
     ids, weight, left = result
 
+    for key, goal in plan.facts.items():
+        if 8102 <= key <= 8105:
+            grade = GRADES[key - 8101]
+            group = GRADE == grade
+            result = fill_area(
+                ids,
+                weight,
+                group,
+                np.flatnonzero(left & group),
+                rate,
+                int(goal),
+                counts.pop(grade, None),
+                rng,
+            )
+            if result is None:
+                return
+            ids, weight = result
+            left &= ~group
     for g, goal in list(counts.items()) + [(None, plan.facts.get(8201))]:
         checkpoint()
         group = GRADE == g if g else REAL
@@ -339,6 +427,10 @@ def propose(layout, tiles, plan, seed, samples, closed=""):
         weight /= tilt[ids].prod(1)
     area = AREA[ids].sum(1)
     weight *= layout.occupancy_weight(area)
+    if 8106 in plan.facts:
+        # Only prune impossible ties. Bank applies the random tie likelihood.
+        rank = np.array([GRADES.index(t[0]) for t in ITEMS] + [-1])[ids]
+        weight *= ((rank == rank.max(1)[:, None]) & (AREA[ids] == plan.facts[8106])).any(1)
     keep = np.flatnonzero((area <= 120) & (weight > 0))
     ids, weight = ids[keep], weight[keep]
     ix, at = place(tiles, marks, free, ids, Random(int(seed)))

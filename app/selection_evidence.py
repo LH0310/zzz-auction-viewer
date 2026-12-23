@@ -2,13 +2,17 @@
 
 from collections import defaultdict
 from typing import NamedTuple
-from game_rules import CARDS, CATS, GRADES
+from game_rules import CARDS, CATS, GRADES, ITEMS
+
+_PICTURE_SHAPES = {(q,c,w,h) for q,c,w,h,_ in ITEMS}
 
 
 class Reveal(NamedTuple):
     categories: tuple = ()
     random_grades: bool = False
     explicit: tuple = ()
+    counts: tuple = ()
+    points: tuple = ()
 
     @classmethod
     def recorded(cls, state):
@@ -30,6 +34,8 @@ class Reveal(NamedTuple):
             state.get("phase") == "bid" and obs.get("confirmed_bid_overlay") is True
         ):
             return cls()
+        counts = tuple(sorted((c,n) for c,n in obs.get("skill_counts",())
+                              if c in CATS and isinstance(n,int) and 0<=n<=120)) if state.get("hero")==3 else ()
         names = obs.get("skill_categories")
         if isinstance(names, (list, tuple)):
             explicit = tuple(sorted({CATS[CARDS[k]["args"][1]-1]
@@ -37,19 +43,29 @@ class Reveal(NamedTuple):
             cats = tuple(sorted({c for c in names if c in CATS and
                                  (state.get("hero") == 5 or c in explicit)}))
             if cats:
-                return cls(cats, False, tuple(c for c in explicit if c in cats))
+                return cls(cats, False, tuple(c for c in explicit if c in cats),counts,
+                           tuple(c for c in obs.get("point_categories",()) if c in explicit))
         if obs.get("random_grades") is True and random_role(
             state.get("hero"), state.get("round", state.get("rd"))
         ):
             return cls(random_grades=True)
-        return cls()
+        return cls(counts=counts)
 
-    def fields(self):
+    def fields(self, proved=()):
+        fields = {}
+        if self.counts:
+            fields["skill_counts"] = self.counts
+        if self.points:
+            fields["point_categories"] = self.points
         if self.categories:
-            return dict(skill_categories=self.categories)
+            fields["skill_categories"] = self.categories
+            if self.explicit:
+                fields["complete_reveals"] = sorted(set(proved).union(
+                    k for k in range(7001, 7007) if CATS[CARDS[k]["args"][1]-1] in self.explicit))
+            return fields
         if self.random_grades:
             return dict(random_grades=True)
-        return {}
+        return fields
 
 
 def random_role(hero, rd):
@@ -143,6 +159,11 @@ def _completed(old, group):
     return len(old) < len(group) or any(not w or not q for _, _, w, _, q in old)
 
 
+# These two skills have fixed scope. Other roles either reveal grades,
+# choose a random category, or require an independently identified receipt.
+FIXED_OUTLINES = {12: (1, ("珠宝饰品", "收藏纪念")), 3: (2, ("收藏纪念",))}
+
+
 class SkillReveals:
     """Per-match evidence. Never equate a category icon with a complete reveal.
 
@@ -161,9 +182,68 @@ class SkillReveals:
         self.used = set()
         self.proved = {}
         self.listed = set()
+        self.marker_pending = {}
+        self.marker_proof = {}
+        self.marker_raw = None
+        self.fixed_votes = {}
+        self.fixed_proof = {}
+        self.fixed_role = None
         self.review = {}
         self.pending = None
         self.blocked = False
+
+    def fixed_outlines(self, reader, tiles, raw, fresh):
+        """Check role-specific outlines without depending on a history click.
+
+        During the introductory animation even consecutive reads can miss
+        items hidden under the portrait. Require a settled portrait or an
+        independent history confirmation, then three full matching grids.
+        """
+        hero = reader.hero
+        if self.fixed_role != hero:
+            self.fixed_votes.clear()
+            self.fixed_proof.clear()
+            self.fixed_role = hero
+        if hero not in FIXED_OUTLINES:
+            return ()
+        start, categories = FIXED_OUTLINES[hero]
+        audit = reader.audit
+        rd = audit.get("round") or reader.lastRound
+        if not rd or rd < start:
+            return ()
+        face = audit.get("portrait") if (audit.get("portrait_score") or 0) >= .85 else None
+        if face not in (None, 0, hero) or audit.get("skill") not in (None, 0, hero):
+            self.fixed_votes.clear()
+            self.fixed_proof.clear()
+            return ()
+        history = getattr(reader,"history",None)
+        active = []
+        for cat in categories:
+            def shapes(rows):
+                group = [t for t in rows if t.get("c")==cat]
+                if not group or any(t.get("region") or t.get("dashed") or
+                                    not t.get("w") or not t.get("h") for t in group):
+                    return ()
+                if history and cat in history.counts and len(group)!=history.counts[cat]:
+                    return ()
+                return tuple(sorted((t["x"],t["y"],t["w"],t["h"]) for t in group))
+
+            group = shapes(tiles)
+            if not group or group != self.fixed_proof.get(cat):
+                self.fixed_proof.pop(cat,None)
+            if fresh:
+                ready = face == hero or (history and cat in history.outlines)
+                if group and ready and group == shapes(raw):
+                    last, n = self.fixed_votes.get(cat,(None,0))
+                    n = n+1 if last==group else 1
+                    self.fixed_votes[cat] = (group,n)
+                    if n>=3:
+                        self.fixed_proof[cat] = group
+                else:
+                    self.fixed_votes.pop(cat,None)
+            if self.fixed_proof.get(cat):
+                active.append(cat)
+        return active
 
     def observe(
         self,
@@ -262,6 +342,41 @@ class CompleteReveals:
         self.pending = {}
         self.proved = {}
         self.last = None
+        self.skill_grade_group = ()
+        self.skill_grade_votes = 0
+        self.skill_grade_raw = None
+
+    def all_grade_count(self, reader, tiles, raw, clean):
+        """Count one item per marker only after the entire skill reveal is certified."""
+        audit = reader.audit
+        rd = audit.get("round") or reader.lastRound
+        active = reader.hero == 8 and rd == 4 and reader.role_evidence.all_grades
+        if not active:
+            self.skill_grade_group = ()
+            self.skill_grade_votes = 0
+            return
+        group = self.group(1002, tiles)
+        if group != self.skill_grade_group:
+            self.skill_grade_group = group
+            self.skill_grade_votes = 0
+        if not group:
+            return
+        if raw is not None and raw is not self.skill_grade_raw:
+            self.skill_grade_raw = raw
+            seen = self.group(1002, raw)
+            if clean and audit.get("gradeCoverage") and group == seen:
+                self.skill_grade_votes = min(3, self.skill_grade_votes + 1)
+            elif self.skill_grade_votes < 3 or (clean and set(seen) - set(group)):
+                self.skill_grade_votes = 0
+        if self.skill_grade_votes >= 3:
+            # Retain a previously proved observation when an overlay hides
+            # the same markers. A changed board must be verified from scratch.
+            for i, grade in enumerate(GRADES):
+                count = reader.facts.get(8202+i)
+                if count is not None and count != sum(t["q"] == grade for t in tiles):
+                    return
+            audit["allGradeCount"] = len(group)
+            return len(group)
 
     @staticmethod
     def group(key, tiles):
@@ -290,14 +405,23 @@ class CompleteReveals:
         return tuple(sorted((t["x"], t["y"], t.get("w"), t.get("h"),
                              t.get("q") if key == 1002 else None) for t in group))
 
-    def observe(self, entries, tiles, raw, reliable):
+    def observe(self, entries, tiles, raw, reliable, identity=None):
         keys = {k for _, _, k in entries if k in (1001, 1002)
                 or 3001 <= k <= 3005 or 7001 <= k <= 7006}
         # A random category receipt names its targets only through the
         # changes attributed to that card. Never guess from the whole board.
         for (_, _, k), entry in entries.items():
             if k in (5001, 5002, 5004):
-                names = {t.get("c") for t in entry.get("marks", ())}
+                # The two matching OCR reads are stronger than a diff of
+                # icons, which can include an old item identified late.
+                if entry.get("pictureIncomplete"):
+                    continue
+                if "namedCategories" in entry:
+                    names = set(entry["namedCategories"])
+                elif k == 5004 and "pictureCategory" in entry:
+                    names = {entry["pictureCategory"]}
+                else:
+                    names = {t.get("c") for t in entry.get("marks", ())}
                 if len(names)==CARDS[k]["args"][1] and names.issubset(CATS):
                     keys.update(j for j in range(7001,7007)
                                 if CATS[CARDS[j]["args"][1]-1] in names)
@@ -307,6 +431,13 @@ class CompleteReveals:
         fresh = raw is not None and raw is not self.last
         if fresh:
             self.last = raw
+            if keys and identity is not None and identity.locked:
+                raw = identity.apply(raw)[0]
+            for entry in entries.values():
+                scope = entry.get("pictureScope")
+                if scope and not entry.get("pictureIncomplete") and entry.get("pictureCategory") in CATS:
+                    raw = [dict(t,c=entry["pictureCategory"]) if not t.get("c") and
+                           tuple(t.get(k) for k in ("x","y","w","h","q")) in scope else t for t in raw]
         for k in set(self.proved) | set(self.pending) | keys:
             group = self.group(k, tiles) if k in keys else ()
             if self.proved.get(k) != group:
@@ -350,18 +481,77 @@ def clear_inferred(reader):
             reader.facts.pop(k, None)
 
 
+def picture_scope(reader, tiles, raw, entry, clean):
+    """First public picture on a previously blank board. Confirm the
+    category separately from the item identity on two fresh observations."""
+    name = entry.get("pictureCategory")
+    if name not in CATS or reader.hero != 11:
+        return
+    def shape(t):
+        return tuple(t.get(k) for k in ("x", "y", "w", "h", "q"))
+
+    audit = reader.audit
+    if (reader.epoch == ("pub", 1) and reader.clue == 5004 and clean
+            and not reader.phase_base and tiles and raw is not None
+            and all(k in CARDS and CARDS[k]["f"] == 8 for src, rd, k in reader.book.entries
+                    if src == "buy" and rd == 1)):
+        shapes = frozenset(map(shape, tiles))
+        if not entry.get("pictureScope") or len(shapes) > len(entry["pictureScope"]):
+            entry["pictureIncomplete"] = True
+            entry["pictureMinimum"] = max(entry.get("pictureMinimum", 0), len(shapes))
+        if (raw is not reader.complete.last and audit.get("picture_category") == name
+                and (audit.get("visible_pictures") or {}).get("candidates") == len(tiles)
+                and len(shapes) == len(tiles) and frozenset(map(shape, raw)) == shapes
+                and all(not t.get("c") or t["c"] == name for t in tiles)
+                and any(t.get("c") == name for t in tiles)
+                and all((grade,name,width,height) in _PICTURE_SHAPES
+                        for _,_,width,height,grade in shapes)):
+            if frozenset(entry.get("pictureVote", ())) == shapes:
+                entry["pictureScope"] = tuple(sorted(shapes))
+            entry["pictureVote"] = tuple(sorted(shapes))
+    scope = entry.get("pictureScope")
+    if not scope:
+        return
+    matched = [t for t in tiles if shape(t) in scope]
+    if (len(matched) != len(scope) or any(t.get("c") not in (None,name) for t in matched)
+            or any(t.get("c") == name and shape(t) not in scope for t in tiles)):
+        entry["pictureIncomplete"] = True
+        return
+    def tag(t):
+        return dict(t,c=name) if not t.get("c") and shape(t) in scope else t
+    tiles[:] = [tag(t) for t in tiles]
+    entry["pictureIncomplete"] = len(scope) < entry.get("pictureMinimum", 0)
+    audit["picture_scope_count"] = len(scope)
+
+
 def apply_reveals(reader, tiles, reveal):
     tracker = reader.complete
     audit = reader.audit
     clean = reader.room and not reader.issue and not reader.grid_disputed and not any(
         audit.get(k) for k in ("verified_subset", "unstable_grid", "unverified_rare",
                               "deferred_marks", "picker_open", "disputed_rare"))
-    tracker.observe(reader.book.entries, tiles, audit.get("candidate_grid"), clean)
+    raw = getattr(reader, "reveal_grid", None)
+    if raw is None:
+        raw = audit.get("candidate_grid")
+    entries = reader.book.entries
+    epoch = getattr(reader, "epoch", None)
+    if (epoch and reader.clue == 5004 and (*epoch, 5004) in entries
+            and audit.get("picture_category") in CATS):
+        entry = entries[(*epoch, 5004)]
+        name = audit["picture_category"]
+        if entry.setdefault("pictureCategory", name) != name:
+            entry["pictureCategory"] = None
+    if ("pub", 1, 5004) in entries and reader.hero == 11:
+        picture_scope(reader, tiles, raw, entries["pub", 1, 5004], clean)
+    tracker.observe(entries, tiles, raw, clean, getattr(reader, "identity", None))
+    skill_count = tracker.all_grade_count(reader, tiles, raw, clean)
     if clean:
         # Whole-quality points alone cannot distinguish a missed point
         # from an absent grade. Require an independent total or full geometry.
         verified = reader.facts.get(8201) == len(tiles) or 1001 in tracker.proved
         counts = tracker.counts(verified)
+        if skill_count is not None:
+            counts.setdefault(8201,skill_count)
         for k, source in list(reader.received.items()):
             if source[0] == "outline" and counts.get(k) != reader.facts.get(k):
                 reader.received.pop(k)
@@ -376,7 +566,48 @@ def apply_reveals(reader, tiles, reveal):
         audit["complete_reveals"] = sorted(tracker.proved)
     else:
         audit.pop("complete_reveals", None)
-    cats = tracker.categories()
+    cats = set(tracker.categories())
+    history = getattr(reader,"history",None)
+    skills = getattr(reader,"disclosures",None)
+    ellen = history and reader.hero == 3
+    counts = tuple(sorted(history.counts.items())) if ellen else ()
+    points = set()
+    if skills and clean:
+        listed = set(skills.listed)
+        if history and reader.hero == 1:
+            listed.update(history.graded)
+        if ellen:
+            listed.update(history.counts)
+            listed.update(history.graded)
+            listed.update(history.outlines)
+        fresh = raw is not None and raw is not skills.marker_raw
+        if fresh:
+            skills.marker_raw = raw
+        cats.update(skills.fixed_outlines(reader,tiles,raw,fresh))
+        for cat in listed:
+            expected = history.counts.get(cat) if ellen else None
+            def signature(rows):
+                group = [t for t in rows if t.get("c") == cat]
+                if not group or (expected is not None and expected != len(group)):
+                    return ()
+                if any(t.get("region") or not (t.get("q") or
+                       (t.get("w") and t.get("h") and not t.get("dashed"))) for t in group):
+                    return ()
+                return tuple(sorted((t["x"],t["y"],t.get("q") or "") for t in group))
+            now = signature(tiles)
+            if skills.marker_proof.get(cat) != now:
+                skills.marker_proof.pop(cat,None)
+            if fresh:
+                if now and signature(raw)==now:
+                    if skills.marker_pending.get(cat)==now:
+                        skills.marker_proof[cat]=now
+                    skills.marker_pending[cat]=now
+                else:
+                    skills.marker_pending.pop(cat,None)
+            if now and skills.marker_proof.get(cat)==now:
+                cats.add(cat)
+                if any(t.get("c")==cat and (not t.get("w") or t.get("dashed")) for t in tiles):
+                    points.add(cat)
     if cats:
-        return Reveal(tuple(sorted(set(reveal.categories).union(cats))), False, cats)
-    return reveal
+        return Reveal(tuple(sorted(set(reveal.categories).union(cats))), False, tuple(sorted(cats)), counts, tuple(sorted(points)))
+    return reveal._replace(counts=counts)

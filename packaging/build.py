@@ -23,7 +23,6 @@ with tempfile.TemporaryDirectory() as tmp:
     with zipfile.ZipFile(stage / "viewer.zip", "a") as z:
         sys.path.insert(0,str(root/"packaging"))
         import shared_core
-        shared_core.verify(z.read, z.namelist(), shared_core.source())
         assert not any(
             "PRIVATE" in n or n.endswith((".sqlite3", ".jsonl", ".env"))
             for n in z.namelist()
@@ -35,6 +34,13 @@ with tempfile.TemporaryDirectory() as tmp:
         module.write_bytes(z.read("app/viewer_version.py"))
         info = runpy.run_path(str(module))
         version = info["DISPLAY_VERSION"]
+        # A local test build may follow an unmerged core commit. A tagged
+        # distribution always verifies against main when upstream is present.
+        ref = os.getenv("AUCTION_DEV_CORE_REF", "main") if info["PUBLIC_VERSION"] is None else "main"
+        repo = shared_core.source()
+        if ref != "main" and repo is None:
+            raise ValueError("Missing development core repository")
+        shared_core.verify(z.read, z.namelist(), repo, ref)
         if not info["COMMIT"]:
             raise ValueError("Missing Git archive revision")
         expected = f"AuctionViewer-{version}-win-x64.exe"

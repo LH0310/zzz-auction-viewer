@@ -69,3 +69,79 @@ class RevealGuard:
         if blocked:audit['unverified_rare']=blocked
         return kept
 
+
+
+class RoleEvidence:
+    """Repeated portraits can repair an initial guess, never a verified skill.
+
+    6 and 9 use the same board tracker. Other skills can permanently change
+    the meaning of earlier observations, so do not silently reinterpret them.
+    """
+    def __init__(self):
+        self.remi_votes = 0
+        self.all_grades = False
+        self.confirmed = None
+        self.candidate = None
+        self.votes = 0
+
+    def local_portrait(self, im, portrait, audit):
+        # Template 4 is shared with pale and silver hair. Only the normal
+        # first seat has this crop. Never relabel the template for all seats.
+        face, score, template = portrait
+        if template == 4 and not face and score >= .78:
+            blue, green, red = im[79:117, 48:88].mean(axis=(0,1))
+            if red >= 150 and red - green >= 28 and red - blue >= 24:
+                self.remi_votes += 1
+                audit["pinkPortrait"] = True
+                if self.remi_votes >= 3:
+                    return 8
+                return None
+        self.remi_votes = 0
+        return face if face and score > .82 else None
+
+    def grade_frame(self, im, tiles, audit):
+        """An independent cell-colour check guards against missed grade points."""
+        import cv2 as cv
+        import numpy as np
+        from recognition.overlays import opening_badge
+        if not self.all_grades or not audit.get("pinkPortrait") or not tiles:
+            return
+        grid = im[105:405,118:478]
+        if opening_badge(grid):
+            return
+        cells = cv.resize(grid, (12,10), interpolation=cv.INTER_AREA)
+        observed = np.ptp(cells, axis=2) >= 22
+        expected = np.zeros_like(observed)
+        for t in tiles:
+            x,y = t["x"],t["y"]
+            expected[y:y+t.get("h",1),x:x+t.get("w",1)] = True
+        if np.array_equal(expected, observed):
+            audit["gradeCoverage"] = True
+
+    def resolve(self, current, detected, audit, *, history=False):
+        if detected == 2 or current == 2:
+            return 2
+        if current not in (None, 6, 9):
+            return current
+        if history:
+            # Two full/cropped pairs from History.observe.
+            self.confirmed = detected
+        elif detected in (6, 9) and detected == audit.get("skill") and not self.confirmed:
+            self.confirmed = detected
+        if self.confirmed:
+            result = self.confirmed
+        elif not current:
+            result = detected
+        else:
+            if (detected in (6, 9) and detected != current
+                    and detected == audit.get("portrait") and audit.get("portrait_score", 0) >= .90):
+                self.votes = self.votes + 1 if self.candidate == detected else 1
+                self.candidate = detected
+            else:
+                self.votes = 0
+            result = detected if self.votes >= 3 else current
+        if current and result != current:
+            audit["roleCorrection"] = dict(previous=current, hero=result,
+                source="history" if history else "skill" if self.confirmed else "portrait")
+            self.votes = 0
+        return result

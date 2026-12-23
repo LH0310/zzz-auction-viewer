@@ -141,12 +141,12 @@ def valuation_view(
         categories = (box or {}).get("completeCategories") or s.get("completeCategories")
         if categories:
             names = "、".join(categories)
-            info["gridNote"] = f"叶瞬光 · 已按整类揭示估值（{names}）"
+            info["gridNote"] = f"已按整类揭示估值（{names}）"
         elif s.get("unconfirmedCategories"):
             info["gridNote"] = "整类揭示未通过核对，当前仅按已见藏品估值"
         elif s.get("randomGrades"):
             info["gridNote"] = f"已按本场记录校准 {s['randomGrades']} 件随机品质"
-        if s.get("layoutApproximation"):
+        if (box or {}).get("layoutApproximation", s.get("layoutApproximation")):
             info["gridNote"] = "连续摆放样本不足 · 当前为分组近似估值"
             info["layoutApproximation"] = True
         if unverified_rare:

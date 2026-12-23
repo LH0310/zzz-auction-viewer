@@ -157,9 +157,21 @@ def load(g):
     return run
 
 
+def driver_present():
+    # Neither AMD nor Intel systems should have to start a helper process to
+    # discover that it cannot run. Do not load driver DLLs into the parent.
+    import os
+    from pathlib import Path
+    root = os.getenv("SystemRoot")
+    return bool(root) and all(
+        (Path(root) / "System32" / name).is_file() for name in ("nvcuda.dll", "nvml.dll")
+    )
+
+
 def available_gpu(info):
     return (
-        info.get("total", 0) - info.get("used", 0) >= 768
+        "used" in info
+        and info.get("total", 0) - info.get("used", 0) >= 768
         and info.get("usage", 100) < 90
         and not info.get("thermal")
     )
@@ -173,7 +185,15 @@ def serve(slots, state, pause, stop):
     g = None
     try:
         nv = Nvidia()
-        while not available_gpu(nv.read()):
+        while True:
+            info = nv.read()
+            if available_gpu(info):
+                break
+            # Utilization is unavailable on some drivers. Do not poll an
+            # unsupported device forever or claim the GPU is simply busy.
+            if not {"total", "used", "usage"}.issubset(info):
+                state.value = -1
+                return
             state.value = 3
             if stop.wait(2):
                 return

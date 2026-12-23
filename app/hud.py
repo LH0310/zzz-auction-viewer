@@ -406,6 +406,7 @@ class HUD(Paint):
         self.txt(198,18.5,scene,14,YELLOW,'bold',56,'l',True,.5)
         trace=(x.get('journal') or {}).get('grid') or {}
         flag='日志异常' if (x.get('journal') or {}).get('ok') is False else '格盘缺帧' if trace.get('error') or trace.get('dropped') else '局后更新' if updating else (f"#{x['match']:02d}" if type(x.get('match'))==int else VERSION)
+        if x.get('archiveWarning') and flag[0] in '#vd':flag=x['archiveWarning']
         if x.get('secondsLeft') is not None and flag[0] in '#vd':
             flag=str(x['secondsLeft'])+'s'
         self.txt(303,19,flag,11 if len(flag)>=4 else 12,ASH if flag[0] in '#vd' else YELLOW,'bold',45,'r')
@@ -436,6 +437,14 @@ class HUD(Paint):
         rc=x.get('receipt') or {}
         mode=x.get('mode');title=x.get('title') or '正在启动'
         reason=x.get('reason') or ''
+        if x.get('freeScenarios'):
+            self.txt(17,53,'免费选购 · 分场初算',16,YELLOW,'bold',282)
+            for i,(room,result) in enumerate(x['freeScenarios'].items()):
+                slot=result['slot']
+                label=f"第{slot}张" if slot else '未定'
+                self.txt(18+98*i,82,room,13,ASH,'bold',94)
+                self.txt(18+98*i,106,label,18,WHITE,'bold',94)
+            return
         if x.get('quickQuote'):
             for i,value in enumerate(x['quickQuote']['caps']):
                 center=59+i*99
@@ -482,12 +491,14 @@ class HUD(Paint):
             self.txt(17,114,note,12,AQUA,'bold',277)
             return
         if phase=='bid' and 'cap' in x:
-            self.tag('出价上限')
-            self.txt(119,58,wan(x['cap']) if x['cap'] else ('建议停手' if x.get('bidEdge') else '低于起拍价'),32,YELLOW,'bold',175,'l',True,.5,True)
+            self.tag('暂估上限' if x.get('samplingWarning') else '出价上限')
+            self.txt(119,58,wan(x['cap']) if x['cap'] else ('建议停手' if x.get('bidEdge') or x.get('bidPreference') else '低于起拍价'),32,YELLOW,'bold',175,'l',True,.5,True)
             self.txt(17,89,'现价 '+wan(x.get('currentPrice')),15,WHITE,'bold',135)
             self.txt(294,89,'回本 '+pct(x.get('currentCover')),16,AQUA,'bold',134,'r')
-            if show_bid_goal(x):
-                self.txt(17,112,'长期收益优先',12,ASH)
+            if x.get("samplingWarning") and not x.get("subsetNote"):
+                self.txt(17,112,x["samplingWarning"],12,YELLOW,"bold",276)
+            elif show_bid_goal(x):
+                self.txt(17,112,(x.get('bidPreference') or {}).get('label','长期收益优先'),12,ASH)
                 progress=x.get('progress')
                 if progress:
                     state='采样稳定' if progress.get('stable') else '采样中'
@@ -685,6 +696,12 @@ class HUD(Paint):
         self.txt(325+span,114,labels[3],px,ASH,'bold',right,'r')
 
     def graph(self,x,hot=None):
+        if x.get('freeRooms'):
+            self.txt(326,54,'点选本局场次，开始整箱估值',15,YELLOW,'bold',288)
+            for i,name in enumerate(x['freeRooms']):
+                self.button(325+98*i,70,91,('freeRoom',name),name,h=28)
+            self.txt(326,112,'未选择时，第二轮自动核对抢拍费',12,ASH,'bold',292)
+            return
         hist=x.get('hist');q=x.get('q');risk=x.get('risk')
         span=chart_span(x)
         mapped=span==184
@@ -850,7 +867,7 @@ class HUD(Paint):
 
     def expanded(self,x,note):
         if x.get('phase')=='bid' and x.get('q'):
-            if show_bid_goal(x) and (x.get('positionCalibration') or x.get('bidEdge') or x.get('rushSignal')):
+            if show_bid_goal(x) and (x.get('bidPreference') or x.get('positionCalibration') or x.get('bidEdge') or x.get('rushSignal')):
                 self.txt(17,148,x.get('reason'),13,ASH,'bold',598)
             if x.get('currentPrice') and x.get('rivalJump') and not x.get('archived'):
                 self.txt(17,255,'若下一笔由对手加价',13,ASH)

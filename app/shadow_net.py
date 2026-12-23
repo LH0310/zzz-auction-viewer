@@ -79,7 +79,7 @@ def features(row, d):
         col[11] += bool(g)
         col[12] += bool(k) and not shape
         col[13] += est[3]
-        if "topCell" in t:
+        if "topCell" in t and "v" in t.get("topAxes", "v"):
             col[25:29] += [val / scale, a / 9, g / 5, k / 6]
             col[29] = 1
     col[2] = np.sqrt(col[2])

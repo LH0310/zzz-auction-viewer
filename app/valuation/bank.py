@@ -12,10 +12,15 @@ from grid_geometry import free_mask, FULL
 from .posterior import apply_scan_evidence, clean_tail, gap_estimate, order_weight, quantiles
 
 
-def matches_top_cell(bank, at, cell, category):
-    """A point may be anywhere inside the highest-priced rectangle, including ties."""
-    row, col = np.nonzero((bank.v == bank.v.max(axis=1, keepdims=True))
-                          & (bank.c == CATS.index(category) + 1) & (bank.v > 0))
+def matches_top_cell(bank, at, cell, category, axes="v"):
+    """One owner must satisfy every marked maximum. Tied maxima are valid."""
+    eligible = bank.v > 0
+    if category:
+        eligible &= bank.c == CATS.index(category) + 1
+    for axis in axes:
+        values = {"q": bank.q, "a": bank.a, "v": bank.v}[axis]
+        eligible &= values == values.max(axis=1, keepdims=True)
+    row, col = np.nonzero(eligible)
     start = at[row, col].astype(int)
     wh = np.array([item[2:4] for item in ITEMS])[bank.ids[row, col]]
     dx = cell % 12 - start % 12
@@ -250,18 +255,41 @@ class Bank:
         )
 
     def estimate(self, tiles, facts, closed="", weights=None, *, samples=224, confirmed=None, seed=259831, quality=False):
+        # Under an observed category total, very few draws may survive a
+        # simultaneous grade-area equality. Independent small proposals
+        # diversify layouts within the same worker budget.
+        if (getattr(self,"category_counts",()) and not closed and not quality
+                and weights is None and hasattr(self,"layout") and samples>=896
+                and not any(t.get("region") for t in tiles)
+                and any(8102<=k<=8105 for k in facts)
+                and all(k==8001 or 8102<=k<=8105 or 8509<=k<=8514 for k in facts)):
+            return self._category_batches(tiles, facts, samples, confirmed, seed)
         # A price constraint changes the conditional draws, not the physical
         # box prior. In particular a known last-row tile rules out short boxes.
         if (weights is None and hasattr(self, "layout") and self.room == WEALTHY.name
                 and not closed and tiles and not quality and len(facts) >= 2):
             plan = Plan(facts)
-            if (plan.scopes and any(scope.mean is not None for scope in plan.scopes)
+            from .group_search import cross_area
+            cross = (cross_area(plan)
+                     and not any(t.get("region") or t.get("topCell") is not None for t in tiles))
+            if cross or (plan.scopes and any(scope.mean is not None for scope in plan.scopes)
                     and not set(facts) - set(plan.prices) - set(range(8201,8207))):
                 from .service import supported
                 from .work import checkpoint
-                primary = self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)
-                if supported(primary):
-                    return primary
+                # With mostly unknown footprints, structural proposals must
+                # guess many memberships before seeing any price likelihood.
+                # Prefer the spatial prior on well-observed boards.
+                sig = getattr(self, "stream_signature", None)
+                frozen = (sig and len(sig) >= 2 and sig[0] in ("joint-groups", "E/joint-groups")
+                          and sig[1] is False)
+                first = cross and (frozen or sum(not t.get("w") for t in tiles) * 2 > len(tiles))
+                grouped = first or (frozen and len(plan.category) >= 2 and len(facts) < 6
+                                    and not any(t.get("region") for t in tiles))
+                primary = None
+                if not grouped:
+                    primary = self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)
+                    if supported(primary):
+                        return primary
                 # Sparse means can exhaust all physical proposals. Permit a
                 # separate approximate result, never mixed with ordered draws.
                 checkpoint()
@@ -269,8 +297,40 @@ class Bank:
                 if supported(backup):
                     backup["layoutApproximation"] = True
                     return backup
+                if first:
+                    checkpoint()
+                    return self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)
                 return primary
         return self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)
+
+    def _category_batches(self, tiles, facts, samples, confirmed, seed):
+        from .ordered import SearchExhausted
+        from .work import checkpoint
+        parts = []
+        groups = min(5, samples//180)
+        for j in range(groups):
+            checkpoint()
+            try:
+                part = self._estimate(tiles, facts, "", None, samples//groups + int(j<samples%groups),
+                                      confirmed, seed + 17239*j, False)
+            except SearchExhausted:
+                continue
+            if part is not None:
+                if "logEvidence" in part or part.get("gradeGuide") or part.get("sizeGuide"):
+                    return part
+                parts.append(part)
+        if not parts:
+            return None
+        cols = max(p["at"].shape[1] for p in parts)
+        def join(arrays, fill):
+            return np.concatenate([np.pad(a, ((0,0),(0,cols-a.shape[1])),
+                                      constant_values=fill) for a in arrays])
+        source = Bank(join([p["source"].ids for p in parts],len(ITEMS)), room=self.room)
+        weights = np.concatenate([p["w"] for p in parts])/len(parts)
+        layouts = weights.reshape(-1,12).sum(1)
+        return dict(parts[0],source=source,at=join([p["at"] for p in parts],-1),
+                    w=weights,v=source.total,q=quantiles(source.total,weights,(.1,.25,.5,.9)),
+                    layouts=round(1/(layouts@layouts)),ess=round(1/(weights@weights)))
 
     def _estimate(self, tiles, facts, closed, weights, samples, confirmed, seed, quality, *, groups=False):
         # Low-level conditioning for a catalogue batch. Application and
@@ -283,13 +343,13 @@ class Bank:
             physical = confirmed is not None or not closed
             proposal = {"confirmed": bool(confirmed), "quality": quality, "physical": physical}
             cache = getattr(self, "proposal_cache", None)
-            plan = Plan(facts)
+            plan = Plan(facts, retry_memberships=getattr(self, "retry_memberships", False))
             joint = None
             method = "joint-catalogue"
             if not groups and self.room == WEALTHY.name and not closed and len(facts) == 6 and getattr(self.layout, "category_known", ()):
                 from .joint_search import propose
                 joint = propose(self.layout, tiles, plan, seed, samples)
-            if (not closed and len(facts)>=8 and self.room==WEALTHY.name
+            if (not groups and not closed and len(facts)>=8 and self.room==WEALTHY.name
                     and getattr(self,"integer_bid",False) and not quality):
                 from .integer_groups import proposal as integer_proposal
                 joint=integer_proposal(self.layout,tiles,plan)
@@ -328,12 +388,6 @@ class Bank:
                 conditioned = bank
             else:
                 conditioned,method=plan.condition(bank,self.layout,at,tiles,weight,seed,prepaid=proposal.get("prepaid"),pilot=proposal.get("pilot"))
-            for tile in tiles:
-                if "topCell" in tile:
-                    weight *= matches_top_cell(conditioned, at, tile["topCell"], tile["c"])
-            if getattr(self.layout, "complete_categories", None):
-                from .disclosure import enforce
-                enforce(self.layout, conditioned, tiles, weight)
             if not weight.any():return None
             if plan.prices:
                 # Preserve whole 12-draw layout blocks, including the two
@@ -351,7 +405,8 @@ class Bank:
             if (self.room == NEWCOMER_RULES.name and closed == "CB" and proposal.get("ordered")
                     and not any("topCell" in t or ("itemId" in t and ITEMS[t["itemId"]][0] == "A")
                                 for t in tiles)
-                    and 8001 in facts and (plan.category or any(8202 <= k <= 8206 for k in facts))
+                    and plan.independent_high(tiles)
+                    and (plan.category or any(8202 <= k <= 8206 for k in facts))
                     and all(k == 8001 or k in plan.category or 8202 <= k <= 8206 for k in facts)):
                 from .premium import draw
                 ids, weight = draw(conditioned.ids, weight, plan, seed)
@@ -366,7 +421,12 @@ class Bank:
                 sampled, draws = redraw(pressure, conditioned.ids, at, tiles, facts, seed)
                 if draws:
                     conditioned = Bank(sampled, room=self.room)
-            post = conditioned.evaluate(tiles, plan, weight, log_partition=proposal.get("logPartition"))
+            for category,count in getattr(self,"category_counts",()):
+                weight *= (conditioned.c == CATS.index(category)+1).sum(axis=1) == count
+            post = conditioned.evaluate(
+                tiles, plan, weight, log_partition=proposal.get("logPartition"),
+                closed=closed, categories=getattr(self.layout,"complete_categories",()), at=at,
+            )
             if post and draws:
                 post["pressureDraws"] = draws
             if post:plan.describe(post,method)
@@ -409,13 +469,6 @@ class Bank:
                         post["scanHits"]=np.ones(len(post["w"]),bool)
                 elif closed == "CBA" and not regions:
                     apply_scan_evidence(post, tiles, proposal.get("cover"))
-                for tile in tiles:
-                    if "itemId" not in tile:
-                        continue
-                    active = post["w"] > 0
-                    hit = (at == tile["x"] + 12 * tile["y"]) & (post["source"].ids == tile["itemId"])
-                    if not hit[active].any(1).all():
-                        raise ValueError("锁定藏品与小计冲突")
                 if "split" in proposal:
                     # Two hypotheses for the same observations. A guided
                     # draw always satisfies the A-area clue, so raw sample
@@ -448,9 +501,13 @@ class Bank:
                 if closed == "CB":
                     post["packing"] = gap_estimate(tiles, post, facts)
             return post
-        return self.evaluate(tiles, Plan(facts), weights)
+        if getattr(self,"category_counts",()):
+            weights = np.ones(len(self.total)) if weights is None else weights.copy()
+            for category,count in self.category_counts:
+                weights *= (self.c == CATS.index(category)+1).sum(axis=1) == count
+        return self.evaluate(tiles, Plan(facts), weights, closed=closed)
 
-    def evaluate(self, tiles, plan, weights=None, *, log_partition=None):
+    def evaluate(self, tiles, plan, weights=None, *, log_partition=None, closed="", categories=(), at=None):
         facts=plan.facts
         valid = np.ones(len(self.total), bool)
         w = np.ones(len(valid)) if weights is None else weights.copy()
@@ -483,7 +540,7 @@ class Bank:
         v = self.total.copy()
         # Final verification is the same for all proposals, including a
         # fixed externally supplied bank. No synthetic price substitutions.
-        w *= plan.likelihood(self,final=True)
+        w *= plan.final_weights(self, tiles, closed=closed, categories=categories, at=at)
         floor=max([floor]+[facts[k] for k in (8401,8402) if k in facts])
         valid &= v >= floor
         w *= valid

@@ -54,11 +54,11 @@ def difference(z):
     return "中位不变" if not d else "中位" + ("+" if d > 0 else "−") + money(abs(d))
 
 
-def quality(entry, post, facts):
+def quality(entry, post, facts, reader=None):
     k = entry["id"]
     if "amount" not in entry:
         return "等数值", False
-    if not represented(k, post.get("seen", ())) or facts.get(k) != entry["amount"]:
+    if not represented(k, post.get("seen", ()), reader) or facts.get(k) != entry["amount"]:
         return "待计入", False
     if k in post.get("approxCategory", ()) or k in post.get("coarse", ()):
         return "近似计入", True
@@ -148,7 +148,7 @@ class Feedback:
             if visual:
                 reveal = view.get("reveal") or {}
                 if (
-                    trusted
+                    priced
                     and reveal.get("id") == k
                     and phase == reader.phase
                     and r == rd
@@ -156,10 +156,17 @@ class Feedback:
                 ):
                     self.visual[key] = [dict(t) for t in reveal["items"]]
                 items = e.get("marks") or self.visual.get(key, [])
-                if trusted:
+                names = e.get("namedCategories")
+                if k == 5004 and e.get("pictureCategory"):
+                    # Match the entire certified category, including prior
+                    # outlines whose icon or category resolved on a later frame.
+                    names = (e["pictureCategory"],)
+                if names:
+                    items = [t for t in reader.tiles if t.get("c") in names]
+                if priced:
                     matches = [tile_label(t) for t in items if present(t, reader.tiles)]
                 pictures = e.get("pictureMarks")
-                if pictures and trusted:
+                if pictures and priced:
                     items = [t for t in reader.tiles if any(
                         all(t.get(f)==m[f] for f in ("x","y","w","h","q")) for m in pictures)]
                     matches = [tile_label(t) for t in items]
@@ -171,10 +178,26 @@ class Feedback:
                 detail = f"{count if count else shown}" + (f"/{target}" if target else "") + " 件"
                 applied = bool(count)
                 pending = bool(applied and target and count < target)
+                if names:
+                    complete = set(names).issubset(p.get("completeCategories", ()))
+                    pending = applied and not complete
+                    detail = "、".join(names) + " · " + detail
+                    if pending:
+                        detail += " · 全品类待核"
+                if k == 5004 and names and priced:
+                    from item_fingerprint import NAMES
+                    named = sum("itemId" in t for t in items)
+                    matches = [tile_label(t) + (" "+NAMES[t["itemId"]] if "itemId" in t else "")
+                               for t in items]
+                    detail += f" · 图鉴 {named}/{count}"
+                    pending |= bool(count and named < count)
                 status = "部分计入" if pending else "已计入" if applied else "待核格盘"
                 if (priced and not shown and card["f"] in (3, 7)
                         and not reader.audit.get("picker_open") and not reader.audit.get("value_conflict")):
                     absent = missing_outline(card, reader.tiles, reader.facts, closed)
+                    if (absent and reader.audit.get("outline_pending")==k
+                            and absent[0]=="未读到对应轮廓"):
+                        absent=("待核格盘", "正在确认轮廓")
                     if absent:
                         status, detail = absent
                         if (phase, r, k) == (reader.phase, rd, reader.clue) and view.get("mode") == "read":
@@ -183,7 +206,7 @@ class Feedback:
                     detail = outline_detail({"marks": matches})
                     status = "部分计入" if applied else "未确认新增"
                     pending = applied
-                elif pictures and trusted:
+                elif pictures and priced and ART:
                     from item_fingerprint import NAMES
                     named = sum("itemId" in t for t in items)
                     matches = [tile_label(t) + (" "+NAMES[t["itemId"]] if "itemId" in t else "")
@@ -192,7 +215,7 @@ class Feedback:
                     pending = bool(count and named < target)
                     status = "部分计入" if pending else "已计入" if count else "待核格盘"
             else:
-                status, applied = quality(e, p, reader.facts)
+                status, applied = quality(e, p, reader.facts, reader)
                 if k in getattr(reader,"duplicates",()) and amount == reader.facts.get(k):
                     status, applied = "已知信息", False
                 if amount is not None:
@@ -200,7 +223,7 @@ class Feedback:
                 if trusted and applied and k in p.get("meanProof", {}):
                     n, total = p["meanProof"][k]
                     matches = [f"按图鉴核对 · 可行样本均为 {n} 件，合计 {total:,} 币"]
-            if not trusted and not absent:
+            if not trusted and not (visual and priced) and not absent:
                 if old:
                     continue
                 status, applied = "待核对", False
@@ -219,7 +242,7 @@ class Feedback:
                 "partial": pending,
                 "matches": matches,
             }
-            if applied:
+            if applied and trusted:
                 row.update(change(self.baselines[key], q))
             self.rows[key] = row
             updates.append(key)

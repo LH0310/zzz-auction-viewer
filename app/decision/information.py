@@ -2,7 +2,7 @@
 
 from valuation.work import checkpoint
 import numpy as np
-from game_rules import rules_for, CARDS, ITEMS, GRADES, START, STEP
+from game_rules import CATS, rules_for, CARDS, ITEMS, GRADES, START, STEP
 from continuation import path
 from valuation.posterior import highest_breakdown
 
@@ -25,6 +25,20 @@ def quote(catalogue, k, p, round_no=4, reach=None, spent=0):
 
 
 def _quote(catalogue, k, p, round_no, reach, spent):
+    if 8306 <= k <= 8311 or 8509 <= k <= 8514:
+        from valuation.service import CATEGORY_PRICES
+        category = CATS[CARDS[k]["args"][2]-1]
+        total, mean = CATEGORY_PRICES[category]
+        counts = dict(p.get("categoryCounts", ()))
+        if (category in counts or category in p.get("completeCategories", ())):
+            if counts.get(category) == 0 or (total if k==mean else mean) in p.get("seen", ()):
+                p.setdefault("_precision", {})[k] = dict(known=True)
+                return 0, category + "件数和价格已知，可直接算出"
+    if k in range(7001, 7007):
+        category = CATS[CARDS[k]["args"][1]-1]
+        if category in p.get("completeCategories", ()):
+            p.setdefault("_precision", {})[k] = dict(known=True)
+            return 0, category + "轮廓已完整揭示"
     if k == 8001 and p.get("provenHighest"):
         grade = p["provenHighest"]
         p.setdefault("_precision", {})[k] = dict(sameGrade=grade, known=True)

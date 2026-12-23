@@ -157,7 +157,7 @@ class Group:
 
 
 def witnesses(layout, tiles, facts, closed, *, seconds=.48, cancelled=lambda:False,
-              trace=None, attempts=512, limit=80):
+              trace=None, attempts=512, limit=80, categories=()):
     """Construct examples only. No claim of calibrated sampling or completeness."""
     from .bank import Bank
     deadline = monotonic()+seconds
@@ -169,7 +169,7 @@ def witnesses(layout, tiles, facts, closed, *, seconds=.48, cancelled=lambda:Fal
     for t in tiles:
         if t.get("w") and not t.get("dashed"):
             continue
-        ids = [i for i in available if ITEMS[i][0] not in closed
+        ids = [i for i in available if ITEMS[i][0] not in closed and ITEMS[i][1] not in categories
                and (not t.get("q") or t["q"]==ITEMS[i][0])
                and (not t.get("c") or t["c"]==ITEMS[i][1])
                and t.get("itemId",i)==i]
@@ -177,7 +177,7 @@ def witnesses(layout, tiles, facts, closed, *, seconds=.48, cancelled=lambda:Fal
             return []
         anchors.append((t["x"],t["y"],ids))
     # Closed grades may occur only at previously observed positions.
-    hidden = {i for i in available if ITEMS[i][0] not in closed}
+    hidden = {i for i in available if ITEMS[i][0] not in closed and ITEMS[i][1] not in categories}
     if closed and any(not t.get("q") for t in tiles):
         return []
     # Condition disjoint groups first. The final likelihood still checks
@@ -300,9 +300,11 @@ def witnesses(layout, tiles, facts, closed, *, seconds=.48, cancelled=lambda:Fal
     if trace is None:
         paths = list(dict.fromkeys(paths))
     ids = np.full((len(paths),max(map(len,paths))),len(ITEMS),dtype=int)
+    at = np.full_like(ids, -1)
     for j,row in enumerate(paths):
+        at[j,:len(row)] = [loc for loc,_ in row]
         ids[j,:len(row)] = [i for _,i in row]
-    likelihood = plan.likelihood(Bank(ids),final=True)
+    likelihood = plan.final_weights(Bank(ids), tiles, closed=closed, categories=categories, at=at)
     if trace is not None:
         trace.validate(likelihood)
     valid = likelihood>0
@@ -390,7 +392,13 @@ class Support:
             if self.result is not ticket or not summary.get("groups") or not layout:
                 return
             try:
-                paths = witnesses(layout,tiles,facts,closed,cancelled=lambda:self.result is not ticket)
+                from .service import Evidence
+                reveal = Evidence.reveal_from_key(token[1])
+                paths = witnesses(layout,tiles,facts,closed,categories=reveal.explicit,
+                                  cancelled=lambda:self.result is not ticket)
+                if paths and reveal.counts:
+                    paths = [row for row in paths if all(
+                        sum(ITEMS[i][1] == cat for _,i in row) == n for cat,n in reveal.counts)]
                 if paths and self.result is ticket:
                     amounts = sorted(sum(ITEMS[i][-1] for _,i in row) for row in paths)
                     if amounts[0]>=summary['floor']:
