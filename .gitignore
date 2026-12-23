@@ -52,6 +52,8 @@
 !/app/joint_shadow.py
 !/app/journal.py
 !/app/log_storage.py
+!/app/profile_upgrade.py
+!/test_profile_upgrade.py
 !/test_log_retention.py
 !/app/hardware.py
 !/app/benchmark.py

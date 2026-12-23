@@ -44,13 +44,23 @@ def open_log(path):
             raise ValueError("invalid compressed journal") from exc
 
 
-def compress_closed(path):
+def publish_new(tmp, target):
+    """Publish a verified file without replacing an existing destination."""
+    if os.name == "nt":
+        tmp.rename(target)  # Windows rename fails when the destination exists.
+    else:
+        os.link(tmp, target)
+
+
+def compress_closed(path, *, copy_to=None):
     """Call only after the writer closes. Verify the complete frame before publication."""
     target = path.with_suffix(".zst")
+    if copy_to is not None:
+        target = copy_to / target.name
     if path.suffix != ".jsonl" or path.is_symlink() or os.path.lexists(target):
         raise ValueError("unexpected journal path")
     compressor = zstd.ZstdCompressor(level=1, write_checksum=True)
-    output = tempfile.NamedTemporaryFile(dir=path.parent, suffix=".zst", prefix=".packing-",
+    output = tempfile.NamedTemporaryFile(dir=target.parent, suffix=".zst", prefix=".packing-",
                                          delete=False)
     tmp = Path(output.name)
     try:
@@ -66,7 +76,9 @@ def compress_closed(path):
         with open_log(tmp) as (stream, expected):
             if expected != size or hashlib.file_digest(stream, "sha256").digest() != digest.digest():
                 raise ValueError("journal verification failed")
-        tmp.replace(target)
+        publish_new(tmp, target)
+        if copy_to is not None:
+            return target
         try:
             path.unlink()
         except OSError:
