@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent
@@ -11,3 +12,6 @@ STORAGE = (
     if LOCAL
     else "AuctionViewerStandalone"
 )
+
+DATA_ROOT = Path(os.getenv("AUCTION_DATA_ROOT") or os.getenv("LOCALAPPDATA") or Path.home())
+PROFILE = DATA_ROOT / STORAGE
