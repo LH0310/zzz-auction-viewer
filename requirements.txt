@@ -4,3 +4,4 @@ rapidocr-onnxruntime==1.4.4
 onnxruntime==1.32.0
 windows-capture==2.0.1
 Pillow==13.0.0
+zstandard==0.26.0

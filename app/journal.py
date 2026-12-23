@@ -1,7 +1,9 @@
 """Per-share, local-only journal. Board crops stored separately. No raw text, HTTP headers or credentials."""
 import datetime as dt
 import json,os,re,secrets,time
+from functools import lru_cache
 from pathlib import Path
+from log_storage import compress_closed, open_log, locate
 from profile_mode import PROFILE
 from settlement import FinalValue,outcome
 import grid_archive
@@ -376,10 +378,10 @@ class Journal:
             try:self.file.close()
             except OSError:self.failed=True
             self.file=None
+            path=self.folder/(self.id+'.jsonl')
             if not self.failed:
                 try:
                     from round_log import save
-                    path=self.folder/(self.id+'.jsonl')
                     sample=save(path,self.collection)
                     if sample:self.last_stock=sample.get('stock')
                     if sample and recorded_venue(sample) in self.by_venue:
@@ -388,6 +390,12 @@ class Journal:
                     # A damaged journal cannot abort live recognition.
                     self.round_error=True
             if self.folder == ROOT:
+                if not self.failed:
+                    try:
+                        compress_closed(path)
+                    except Exception:
+                        # Retain the plain journal if compression or verification fails.
+                        pass
                 try:
                     trim_history(self.folder, self.id)
                 except OSError:
@@ -404,23 +412,37 @@ class Journal:
 
 def paths(folder=None):
     directory=Path(folder) if folder else ROOT
-    return sorted((p for p in directory.glob('*.jsonl') if NAME.fullmatch(p.stem) and not p.is_symlink()),reverse=True)
-def trim_history(folder, latest, count=50, budget=128*1024*1024):
+    # Prefer the original if a crash left both representations behind.
+    files = {p.stem: p for ext in ("*.zst", "*.jsonl") for p in directory.glob(ext)
+             if NAME.fullmatch(p.stem) and not p.is_symlink() and p.is_file()}
+    return [files[key] for key in sorted(files, reverse=True)]
+
+@lru_cache(maxsize=1024)
+def managed_log(path, size, modified_ns):
+    # Cache only the ownership flag. Reopening 500 compressed streams after every
+    # settlement would make cleanup more expensive than compressing the new match.
+    with open_log(path) as (stream, _):
+        header = json.loads(stream.readline(4096))
+    return (isinstance(header, dict) and header.get("event") == "start"
+            and header.get("id") == path.stem and header.get("managed") is True)
+
+
+def trim_history(folder, latest, count=500, budget=128*1024*1024):
     """Only rotate our own detailed journals. Legacy files and learning data stay intact."""
+    files = paths(folder)
+    if len(files) <= count and sum(p.stat().st_size for p in files) <= budget:
+        return
     used = kept = 0
     expired = False
-    for path in paths(folder):
+    for path in files:
         try:
-            if not path.is_file():
+            stat = path.stat()
+            size = stat.st_size
+            if not managed_log(path, size, stat.st_mtime_ns):
                 continue
-            with path.open("rb") as stream:
-                header = json.loads(stream.readline(4096))
-            if not (isinstance(header, dict) and header.get("event") == "start"
-                    and header.get("id") == path.stem and header.get("managed") is True):
-                continue
-            size = path.stat().st_size
             expired = expired or kept >= count or used + size > budget
-            if expired and path.stem < latest:
+            # Do not remove an active writer or the original of a failed compression.
+            if expired and (path.stem < latest or (path.stem == latest and path.suffix == ".zst")):
                 path.unlink()
                 continue
             kept += 1
@@ -429,11 +451,14 @@ def trim_history(folder, latest, count=50, budget=128*1024*1024):
             continue
 
 def records(path):
-    with path.open(encoding='utf-8',errors='replace') as f:
-        for line in f:
-            try:row=json.loads(line)
+    with open_log(path) as (stream, size):
+        for line in stream:
+            size -= len(line)
+            try:row=json.loads(line.decode("utf-8", errors="replace"))
             except (ValueError,RecursionError):continue
             if isinstance(row,dict):yield row
+        if path.suffix == ".zst" and size != 0:
+            raise ValueError("truncated journal")
 def replay(path,full=False,include_board=False):
     state={};model={};rows=[];frames=0;prev=None;last_ms=0;receipt=None;errors=0
     result={'id':path.stem,'end':'interrupted','rows':rows}

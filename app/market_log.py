@@ -120,7 +120,7 @@ def backfill(folder):
     target.mkdir(exist_ok=True)
     games=rows=0
     for meta in sorted((folder/'rounds').glob('*.json')):
-        path=folder/(meta.stem+'.jsonl')
+        path=journal.locate(folder, meta.stem)
         if not journal.NAME.fullmatch(meta.stem) or meta.is_symlink() or not path.is_file() or path.is_symlink():continue
         g=json.loads(meta.read_text(encoding='utf8'))
         if g.get('id')!=meta.stem or 'bidHistory' in g:continue
