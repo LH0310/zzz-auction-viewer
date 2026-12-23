@@ -1,13 +1,12 @@
 """Window-only observer. No desktop capture, keyboard hooks or input automation."""
 import ctypes,os,sys,time,threading,json,traceback
 from pathlib import Path
-from profile_mode import STORAGE, LOCAL
+from profile_mode import PROFILE as HOME, LOCAL
 from viewer_version import VERSION, DISPLAY_VERSION, identity
 # The policy tables are small. Do not fan out BLAS worker teams in the
 # game process's vicinity. This variable only affects this helper process.
 os.environ['OPENBLAS_NUM_THREADS']='1'
 APP=Path(__file__).resolve().parent
-HOME=Path(os.environ["LOCALAPPDATA"])/STORAGE
 NATIVE=HOME/"native"
 NATIVE.mkdir(parents=True,exist_ok=True)
 if not sys.stdout:sys.stdout=open(os.devnull,'w')

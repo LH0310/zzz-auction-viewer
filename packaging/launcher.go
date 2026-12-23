@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -94,7 +95,31 @@ func installVerified(temp, dest string) error {
 	}
 }
 
+// All user paths travel as arguments or UTF-8 output, never as script source.
+func pickFolder() (string, error) {
+	const script = `
+Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$d = New-Object System.Windows.Forms.FolderBrowserDialog
+$d.Description = '选择安装位置。将在这里创建 AuctionViewerReleases，存放程序、设置和对局记录。取消将退出。'
+if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.SelectedPath) }
+$d.Dispose()`
+	shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	out, err := exec.Command(shell, "-NoProfile", "-STA", "-Command", script).Output()
+	if err != nil {
+		return "", fmt.Errorf("无法打开文件夹选择器，可用 --install-dir 指定绝对路径：%w", err)
+	}
+	return string(out), nil
+}
+
 func mainTask() error {
+	check := flag.Bool("check", false, "仅自检")
+	choose := flag.Bool("choose", false, "重新选择安装位置")
+	dir := flag.String("install-dir", "", "安装位置的绝对路径")
+	flag.Parse()
+	if (*choose && *dir != "") || flag.NArg() > 1 || (flag.NArg() == 1 && (*check || !strings.EqualFold(filepath.Ext(flag.Arg(0)), ".json"))) {
+		return errors.New("请指定一个安装位置和至多一个诊断 JSON 文件")
+	}
 	for _, k := range []string{"AUCTION_PEER", "AUCTION_SAVE_IMAGES", "AUCTION_PERF_LOG"} {
 		os.Setenv(k, "0")
 	}
@@ -102,7 +127,40 @@ func mainTask() error {
 	if err != nil {
 		return err
 	}
-	parent := filepath.Join(local, "AuctionViewerReleases")
+	pref := filepath.Join(local, "AuctionViewer-install.txt")
+	base := *dir
+	if base == "" && !*choose {
+		data, e := os.ReadFile(pref)
+		if e != nil && !os.IsNotExist(e) {
+			return e
+		}
+		base = strings.TrimSpace(string(data))
+		if base == "" && *check {
+			base = local
+		}
+	}
+	remember := *choose || *dir != "" || base == ""
+	if base == "" {
+		base, err = pickFolder()
+		if err != nil || base == "" {
+			return err
+		}
+	}
+	if !filepath.IsAbs(base) {
+		return errors.New("请选择完整的安装路径")
+	}
+	parent := filepath.Clean(base)
+	if !strings.EqualFold(filepath.Base(parent), "AuctionViewerReleases") {
+		parent = filepath.Join(parent, "AuctionViewerReleases")
+	}
+	fmt.Println("安装目录", parent)
+	dataRoot := filepath.Join(parent, "data")
+	if strings.EqualFold(parent, filepath.Join(local, "AuctionViewerReleases")) {
+		dataRoot = local
+	}
+	if err = os.Setenv("AUCTION_DATA_ROOT", dataRoot); err != nil {
+		return err
+	}
 	if err = os.MkdirAll(parent, 0700); err != nil {
 		return err
 	}
@@ -143,11 +201,29 @@ func mainTask() error {
 	if err = run(dest, "check.py", "--assets"); err != nil {
 		return err
 	}
-	if len(os.Args) == 2 && os.Args[1] == "--check" {
+	if *check {
 		return run(dest, "check.py")
 	}
-	if len(os.Args) == 2 && strings.EqualFold(filepath.Ext(os.Args[1]), ".json") {
-		filename, err := filepath.Abs(os.Args[1])
+	if remember {
+		tmp, e := os.CreateTemp(local, "AuctionViewer-install-*.tmp")
+		if e != nil {
+			return e
+		}
+		defer os.Remove(tmp.Name())
+		_, e = tmp.WriteString(parent)
+		closeErr := tmp.Close()
+		if e != nil {
+			return e
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if err = os.Rename(tmp.Name(), pref); err != nil {
+			return err
+		}
+	}
+	if flag.NArg() == 1 {
+		filename, err := filepath.Abs(flag.Arg(0))
 		if err != nil {
 			return err
 		}

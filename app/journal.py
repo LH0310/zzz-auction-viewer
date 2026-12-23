@@ -2,13 +2,13 @@
 import datetime as dt
 import json,os,re,secrets,time
 from pathlib import Path
-from profile_mode import STORAGE
+from profile_mode import PROFILE
 from settlement import FinalValue,outcome
 import grid_archive
 from game_rules import PUBLIC, WEALTHY, recorded_venue
 from viewer_version import JOURNAL_VERSION, identity
 
-ROOT=Path(os.environ.get("LOCALAPPDATA",Path.home()))/STORAGE/"logs"
+ROOT=PROFILE/"logs"
 NAME=re.compile(r'[0-9]{8}-[0-9]{6}-[0-9a-f]{8}')
 ACTIONS={'shown','hold','budget','slow','frozen','muted','ratio','withdraw','detached','stale','pin','unpin','resume','retry','frame_error'}
 ENDS={'manual','settle','round_reset','timeout','disconnected','closed','error','replaced','idle','shutdown'}
@@ -75,7 +75,7 @@ class Journal:
         try:
             self.folder.mkdir(mode=0o700,parents=True,exist_ok=True)
             self.file=(self.folder/(self.id+'.jsonl')).open('x',encoding='utf-8',buffering=1)
-            self.write('start',id=self.id,date=date.isoformat(timespec='milliseconds'),schema=1,version=JOURNAL_VERSION,**identity())
+            self.write('start',id=self.id,date=date.isoformat(timespec='milliseconds'),schema=1,managed=True,version=JOURNAL_VERSION,**identity())
         except OSError:self.failed=True
         if not self.failed and os.name=="nt" and os.getenv("AUCTION_HARDWARE")!="0":
             try:
@@ -387,6 +387,11 @@ class Journal:
                 except Exception:
                     # A damaged journal cannot abort live recognition.
                     self.round_error=True
+            if self.folder == ROOT:
+                try:
+                    trim_history(self.folder, self.id)
+                except OSError:
+                    pass
         if getattr(self, "settlement_image", None) is not None:
             try:
                 self.settlement_image.save(self.folder,self.id)
@@ -400,6 +405,29 @@ class Journal:
 def paths(folder=None):
     directory=Path(folder) if folder else ROOT
     return sorted((p for p in directory.glob('*.jsonl') if NAME.fullmatch(p.stem) and not p.is_symlink()),reverse=True)
+def trim_history(folder, latest, count=50, budget=128*1024*1024):
+    """Only rotate our own detailed journals. Legacy files and learning data stay intact."""
+    used = kept = 0
+    expired = False
+    for path in paths(folder):
+        try:
+            if not path.is_file():
+                continue
+            with path.open("rb") as stream:
+                header = json.loads(stream.readline(4096))
+            if not (isinstance(header, dict) and header.get("event") == "start"
+                    and header.get("id") == path.stem and header.get("managed") is True):
+                continue
+            size = path.stat().st_size
+            expired = expired or kept >= count or used + size > budget
+            if expired and path.stem < latest:
+                path.unlink()
+                continue
+            kept += 1
+            used += size
+        except (OSError, ValueError, RecursionError):
+            continue
+
 def records(path):
     with path.open(encoding='utf-8',errors='replace') as f:
         for line in f:

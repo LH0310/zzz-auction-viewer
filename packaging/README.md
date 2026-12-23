@@ -21,4 +21,4 @@ python packaging/build.py runtime.zip geos-3.14.1.tar.bz2 "AuctionViewer-$(pytho
 - 启动器包含 Go 标准库，见 Go.txt。Python 及其第三方声明位于 runtime/LICENSE.txt、runtime/tcl、runtime/Lib/site-packages 内各包的许可证、METADATA 和 ThirdPartyNotices 文件。wheel 名和摘要见 wheels.sha256。
 - RapidOCR 代码归 RapidOCR 作者所有。PP-OCRv4 检测和识别模型、移动方向分类器由 RapidOCR 项目转换为 ONNX，模型权利归百度和相应 PaddleOCR 权利人，按 Apache-2.0 提供。本项目未修改模型。详见 Apache-2.0.txt、RapidOCR-models.md。
 - Shapely 使用动态链接的 GEOS 3.14.1。离线包 packaging 目录附有对应源码，许可见 shapely 的 LICENSE_GEOS。可以替换运行目录 shapely.libs 下的兼容动态库，允许为调试相关修改进行必要的逆向工程。
-- 可执行文件只解压到当前用户的本地应用数据目录，不写系统 PATH、计划任务或开机启动项。运行时和模型数据仅随默认版提供。第三方许可证不授予游戏相关权利。
+- 可执行文件解压到用户选择的位置，训练数据与设置跟随该位置。可用 --install-dir 指定安装父目录，--choose 重新选择。单独 --check 沿用已记住的位置或原默认位置，不写系统 PATH、计划任务或开机启动项。运行时和模型数据仅随默认版提供。第三方许可证不授予游戏相关权利。
