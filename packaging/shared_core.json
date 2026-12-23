@@ -51,7 +51,7 @@
   "app/valuation/disclosure.py": "032b63718e48df9275469c6cf2af5e02577e98a9202c208a054d3e0df34cdab1",
   "app/valuation/empirical.py": "297e0cf3a087fa0d7253b533547f7577b76622da5149dab3676e01a92378d84e",
   "app/valuation/gap_prior.py": "fa929d6b98b320de065abb3ac70bcd25ac1856ce4ac22ab6073f9d5b01f6f41d",
-  "app/valuation/group_search.py": "5a7d76f8766717907e5d48577bf190e4b31c2d94f9bd47d57ec07404c3cebdbf",
+  "app/valuation/group_search.py": "1034499438b5d466d281287610a24f438854116ed69db9ac763d17c2bc7e09df",
   "app/valuation/integer_groups.py": "c0c089fee4dc8ad3feece423a8e382aac3a28c5ecf1b283ad0000ea605e663f6",
   "app/valuation/joint_search.py": "62be1c70d750055910c12f600247cdf82ce6771588b98a88ae9130c419668daf",
   "app/valuation/kernels.py": "e87c61b21f12e44f5a039cff6e68c268d7efac4297105417444b5f79e126ba24",
