@@ -139,6 +139,29 @@ def read_amount(im, i, t, k, top, lower, read, facts, audit):
     return parse(alt)
 
 
+def retry_private_title(im, slot, read):
+    """Re-read only this slot. Never use another round or guess from the fee."""
+    y=96*slot
+    boxes=[(left,top+y,right,bottom+y) for left,top,right,bottom in (
+        (595,106,814,130),(595,126,814,147),
+        (600,108,812,132),(600,127,812,149))]
+    words=read(im,boxes)
+    if len(words)!=4:return None
+    votes=[]
+    for (line,conf),(extra,more) in (words[:2],words[2:]):
+        if conf<.80:return None
+        title=norm(line)
+        texts=[title]
+        if len(title)>=11 and more>=.75 and len(norm(extra))>=2:
+            texts.insert(0,title+norm(extra))
+        # Require a complete known label on both crops. A common prefix
+        # alone is unsafe for cards with different reveal counts.
+        ids={k for text in texts if (k:=match(text)) in CARDS and norm(CARDS[k]["label"])==text}
+        if len(ids)!=1:return None
+        votes.append(ids.pop())
+    return votes[0] if votes[0]==votes[1] else None
+
+
 def observe(im, phase, hero, read, mark, facts, audit):
     count = 1 if phase == "pub" else 3
     topboxes = [(598, 109 + 96 * j, 809, 130 + 96 * j) for j in range(count)]
@@ -210,6 +233,12 @@ def observe(im, phase, hero, read, mark, facts, audit):
             card["amountStatus"] = "read" if card["amount"] is not None else "pending"
         offers.append(card)
 
+    if check_buy and sum(not c["id"] for c in offers)==1:
+        missing=next(i for i,c in enumerate(offers) if not c["id"])
+        card_id=retry_private_title(im,missing,read)
+        if card_id and all(c["id"]!=card_id for c in offers):
+            offers[missing]["id"]=card_id
+            audit["private_title_retry"]=missing+1
     title = skill(skill_word[0]) if skill_word[1] >= 0.6 else None
     return Menu(offers, paid_word, bought, title, [top[1] for top in tops])
 

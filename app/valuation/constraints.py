@@ -521,6 +521,13 @@ def draw(scope, slots, ids, at, assigned, weights, rng, rep=12, fixed=False, *, 
         groups,compressed=reduce_memberships(groups,weights,rep,slots.bridge_seed)
     max_goal = max(s for spec, goals in groups for n, s in goals)
     if max_goal > MAX_SUM_UNITS:
+        # One high four-cell mean can exceed the dense limit for a whole
+        # batch. Only use the compressed solver with its own allocation caps.
+        if (scope.axis == 5 and scope.number == 4 and scope.mean is not None
+                and not fixed and not unknown and max_goal <= 1_000_000):
+            from .sum_lattice import draw_sum
+
+            return draw_sum(groups, buckets, out, ratio, rng, max_goal)
         raise Limit
     # A category subtotal has a single target too. Its non-members
     # contribute zero with their full probability, never a guessed count.
