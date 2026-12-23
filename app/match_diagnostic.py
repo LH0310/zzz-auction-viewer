@@ -1,6 +1,7 @@
 """Build a portable snapshot from one append-only journal. No images or free text."""
 import json
 import re
+from log_storage import open_log
 
 from diagnostics import FLAGS, PHASES, REASONS
 from game_rules import CARDS, CATS, GRADES, ITEMS, VENUES
@@ -139,12 +140,11 @@ def export_match(path,active=False):
     data=dict(format=FORMAT, version=None, build=None, status='active' if active else 'incomplete',
               skipped=0, inputs=inputs, frames=frames)
     s=m=None
-    with path.open('rb') as f:
-        remaining=path.stat().st_size
+    with open_log(path) as (f, remaining):
         while remaining:
             line=f.readline(min(remaining,4*1024*1024))
             if not line:
-                break
+                raise ValueError("truncated journal")
             remaining-=len(line)
             if not line.endswith(b'\n') and remaining:
                 raise ValueError('oversized record')

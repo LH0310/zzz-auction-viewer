@@ -27,6 +27,9 @@ def check():
         log.begin()
         assert not log.failed and log.settlement_image is None
         log.finish("manual")
+        packed = journal.compress_closed(journal.paths(tmp)[0])
+        assert journal.replay(packed)["end"] == "manual"
+        print("Zstd journal round-trip OK")
     from contour_v2 import decoder
     from shadow_net import weights
 

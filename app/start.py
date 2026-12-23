@@ -76,7 +76,7 @@ class Handler(BaseHTTPRequestHandler):
                 game,sep,raw=data.decode('ascii').partition('/')
                 if not journal.NAME.fullmatch(game) or not raw.isdigit() or len(raw)>10:
                     return self.send({},status=400)
-                source=log.folder/(game+'.jsonl')
+                source=journal.locate(log.folder, game)
                 if not source.is_file() or source.is_symlink():return self.send({},status=404)
                 import base64,cv2
                 crop=grid_archive.image(log.folder,game,int(raw))

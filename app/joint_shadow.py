@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from game_rules import WEALTHY, current_match, recorded_venue, ITEMS
-from journal import Journal, NAME, ROOT
+from journal import Journal, NAME, ROOT, locate, records
 from learning_gate import assess
 from stock import amount
 from valuation.bank import Bank
@@ -65,8 +65,7 @@ def prior(folder, key):
 
 def snapshot(path):
     s = m = last = None
-    for line in path.open(encoding="utf8"):
-        a = json.loads(line)
+    for a in records(path):
         if a.get("event") != "frame":
             continue
         s = a.get("state", s)
@@ -166,7 +165,7 @@ def replay(folder, key):
     ):
         return
     row = dict(id=key, venue=WEALTHY.name, version=VERSION)
-    saved = snapshot(folder / (key + ".jsonl"))
+    saved = snapshot(locate(folder, key))
     if not saved:
         return dict(row, status="no-bid")
     e, seq, q = saved
