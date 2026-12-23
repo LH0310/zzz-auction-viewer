@@ -2,7 +2,7 @@
 import re
 
 BUILD = 194
-PUBLIC_VERSION = None
+PUBLIC_VERSION = "v1.1.0"
 VERSION = f"v{BUILD}"
 JOURNAL_VERSION = f"{BUILD}.0"
 _REVISION = "$Format:%H$"

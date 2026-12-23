@@ -4,11 +4,11 @@
 
 玩《绝区零》拍卖大亨时，在小窗里看**哪张线索值得买、箱子大概值多少、竞价到哪儿该停**。支持大众场、新贵场和富豪场。助手只读取游戏窗口画面，所有操作都由你在游戏里完成。
 
-**[下载正式版 v1.0.0 · Windows 10 / 11 x64 离线版](https://github.com/LH0310/zzz-auction-viewer/releases/download/v1.0.0/AuctionViewer-v1.0.0-win-x64.exe)** · [发布页](https://github.com/LH0310/zzz-auction-viewer/releases/tag/v1.0.0) · [校验文件](https://github.com/LH0310/zzz-auction-viewer/releases/download/v1.0.0/SHA256SUMS)
+**[下载正式版 v1.1.0 · Windows 10 / 11 x64 离线版](https://github.com/LH0310/zzz-auction-viewer/releases/download/v1.1.0/AuctionViewer-v1.1.0-win-x64.exe)** · [发布页](https://github.com/LH0310/zzz-auction-viewer/releases/tag/v1.1.0) · [校验文件](https://github.com/LH0310/zzz-auction-viewer/releases/download/v1.1.0/SHA256SUMS)
 
 > 非官方工具，未获得游戏运营方明确授权。即使只看屏、手动操作，也存在账号处罚风险。请先阅读[授权说明](RIGHTS.md)，仅在获准的环境中使用。
 
-**v1.0.0 是首个正式版，接续旧版 v139。** 默认安装包含 355 件藏品的图标匹配特征。识别并确认具体藏品后，助手会把它的单价计入估值。升级时先退出旧版，再启动新版 EXE，保留原来的设置和日志目录。
+**v1.1.0 新增终拍偏好。** 你可以选择长期收益、均衡或低波动。升级前请先退出旧版，再双击新版 EXE。首次选择安装位置时，建议预留足够空间用于迁移旧记录。默认安装包含 355 件藏品的图标匹配特征。
 
 《绝区零》及游戏内藏品名称、图像、图标等相关权利归米哈游及相应权利人所有。感谢 [DUKE 绝区零工具站](https://dukezzz.com/) 和 [CHanGO 的 ZZZ 拍卖助手](https://github.com/MatthewHA233/zzz-auction) 提供图鉴资料。详见[藏品识别来源与版权](RIGHTS.md#藏品识别来源与版权)。
 
@@ -116,7 +116,7 @@ python app/replay_diagnostic.py report.json --summary
 
 ![设置面板底部，导出诊断在完成左侧](docs/images/settings.png)
 
-没有「导出诊断」按钮时，请先退出旧版，下载本页顶部的 v1.0.0。若无法打开小窗，可直接在 Issue 里写明助手版本、报错和复现步骤，按 Win+R 输入 `winver` 查看并补充 Windows 内部版本号。
+没有「导出诊断」按钮时，请先退出旧版，下载本页顶部的 v1.1.0。若无法打开小窗，可直接在 Issue 里写明助手版本、报错和复现步骤，按 Win+R 输入 `winver` 查看并补充 Windows 内部版本号。
 
 <details>
 <summary>公开版能识别什么？会保存截图吗？</summary>
@@ -127,15 +127,15 @@ python app/replay_diagnostic.py report.json --summary
 
 待机时点 **日志 → 运行算力测试**。cpu-1 用固定富豪场格盘、线索和随机种子，单进程预热一次后测五批。请在相同版本和相近后台负载下比较，实局多进程速度受线索和调度影响。进入对局会中止测试。
 
-**源码开发版的安装和记录管理**（上方 v1.0.0 下载包仍沿用原路径）
+**安装位置和记录管理**
 
-首次双击开发版 EXE，选择一个可写的文件夹，例如 `D:\游戏工具`。助手会在其中创建 `AuctionViewerReleases`，程序按版本存放，设置和记录放在 `data` 子目录。再次打开同一 EXE 或升级时沿用此位置。`%LOCALAPPDATA%\AuctionViewer-install.txt` 只保存位置。选择原来的 `%LOCALAPPDATA%` 时继续使用原有数据。换位置用 `--choose`，也可用 `--install-dir "D:\游戏工具"`。换目录前请先退出旧助手。安装器会复制并校验同一模式的偏好、采样学习结果、逐局学习摘要、历史报价和已结束对局，保留原目录。新目录已有的文件和同编号日志优先。旧目录的截图、录制开关、临时状态和未结束日志不会迁移。迁移失败可重试，成功前不会切换已保存的位置。自检 `--check` 不更改已记住的位置。
+首次双击新版 EXE，选择一个可写的文件夹，例如 `D:\游戏工具`。助手会在其中创建 `AuctionViewerReleases`，程序按版本存放，设置和记录放在 `data` 子目录。再次打开同一 EXE 或升级时沿用此位置。`%LOCALAPPDATA%\AuctionViewer-install.txt` 只保存位置。选择原来的 `%LOCALAPPDATA%` 时继续使用原有数据。换位置用 `--choose`，也可用 `--install-dir "D:\游戏工具"`。换目录前请先退出旧助手。安装器会复制并校验同一模式的偏好、采样学习结果、逐局学习摘要、历史报价和已结束对局，保留原目录。新目录已有的文件和同编号日志优先。旧目录的截图、录制开关、临时状态和未结束日志不会迁移。迁移失败可重试，成功前不会切换已保存的位置。自检 `--check` 不更改已记住的位置。
 
 原地升级时，助手会在空闲时逐局压缩已结束的旧日志，退出后下次启动继续。换目录时直接在新位置保存压缩副本。dev-178 和 dev-179 已经换过目录的用户首次升级还会从原默认目录补齐缺少的数据。
 
-每局结束后，新版详细记录在后台使用 Zstd 1 级无损压缩，回看与诊断导出时自动解压。压缩失败会保留原日志。详细记录保留最近 500 局以内，合计上限 128 MiB，以先达到的限制为准。过期后不能再回看或导出该局诊断，请及时导出。学习摘要和没有自动清理标记的旧版记录不计入此额度，压缩后仍然保留。卸载开发版时请先备份需要的数据，再删除对应版本文件夹和位置文件，保留 `data` 可供重装使用。
+每局结束后，新版详细记录在后台使用 Zstd 1 级无损压缩，回看与诊断导出时自动解压。压缩失败会保留原日志。详细记录保留最近 500 局以内，合计上限 128 MiB，以先达到的限制为准。过期后不能再回看或导出该局诊断，请及时导出。学习摘要和没有自动清理标记的旧版记录不计入此额度，压缩后仍然保留。卸载时请先备份需要的数据，再删除对应版本文件夹和位置文件，保留 `data` 可供重装使用。
 
-**已发布的 v1.0.0** 默认不保存截图，关闭详细性能跟踪和跨机协作。识别在本机完成，逐局记录保存在 `%LOCALAPPDATA%\AuctionTrainedDefault\logs`。反馈问题时请勿公开日志、账号、完整路径或含有玩家信息的截图。详见[隐私说明](PRIVACY.md)。
+**隐私提醒**　默认不保存截图。识别在本机完成，反馈问题时请勿公开原始日志、账号、完整路径或含有玩家信息的截图。详见[隐私说明](PRIVACY.md)。
 
 </details>
 
@@ -145,11 +145,11 @@ python app/replay_diagnostic.py report.json --summary
 在下载目录打开命令提示符，运行以下命令，将输出与发布页的 `SHA256SUMS` 逐位核对。摘要可以检查文件是否发生变化，无法确认发布者身份。
 
 ```bat
-certutil -hashfile AuctionViewer-v1.0.0-win-x64.exe SHA256
+certutil -hashfile AuctionViewer-v1.1.0-win-x64.exe SHA256
 ```
 
-- 只做离线自检可运行 `AuctionViewer-v1.0.0-win-x64.exe --check`。
-- 卸载时关闭小窗，删除 EXE 和 `%LOCALAPPDATA%\AuctionViewerReleases` 下对应的版本目录。设置、历史记录和学习数据按[隐私说明](PRIVACY.md)另行处理。
+- 只做离线自检可运行 `AuctionViewer-v1.1.0-win-x64.exe --check`。
+- 卸载时关闭小窗，删除下载的 EXE 和安装位置下对应的版本目录。删除设置、历史记录和学习数据前请先备份，详见[隐私说明](PRIVACY.md)。
 - 第三方依赖和许可见[构建说明](packaging/README.md)。
 
 </details>
