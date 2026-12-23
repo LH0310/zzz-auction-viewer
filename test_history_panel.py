@@ -318,7 +318,45 @@ def test_largest_skill():
     assert not r.history.observe(r,[entry])["recovered"]
 
 
+def test_wrapped_review():
+    from concurrent.futures import Future
+    frame = np.zeros((480,852,3), np.uint8)
+    for y, end in ((89,795),(104,552),(133,735)):
+        frame[y-5:y+6,496:end] = 225
+    title = "所有占格恰好为6格的藏品，其平均单件价值为"
+    body = "随机显示5件藏品的品质和品类。"
+    def read(_, boxes):
+        if boxes[0][1] == 94:
+            assert 552 < boxes[0][2] < 600
+            return [("338,500。", .95)] * 2
+        return [("公共线索："+title,.98),(title,.99),("个人线索："+body,.89),(body,.89)]
+    rows = history_panel.scan(frame,read,indexed=True)
+    assert rows == {0:("pub",8519,338500), 2:("buy",2705,None)}
+    r = Reader()
+    r.room=r.started=True
+    r.lastRound=2
+    for _ in range(2):
+        r.record(8519, 338000, ("pub",1))
+    panel = r.history
+    with patch.object(history_panel._worker,"submit",side_effect=lambda *a: Future()) as submit:
+        for data in ({2:rows[2]}, {2:rows[2]}, rows, rows):
+            assert panel.poll(frame,{}) is None
+            panel.pending[0].set_result((data,10))
+            status=panel.observe(r,panel.poll(frame,{}))
+        assert submit.call_args.args[2] == {2:rows[2]}
+        assert status["verified"]==2 and status["recovered"]==[8519]
+        assert r.facts=={8519:338500}
+        assert r.book.entries["pub",1,8519]["amount"]==338500
+        assert panel.poll(frame,{})==list(rows.values()) and submit.call_count==4
+        moved=frame.copy()
+        moved[100:107,512:535]=0
+        assert panel.poll(moved,{}) is None and not panel.known and not panel.previous
+        panel.close()
+        assert not panel.changes
+
+
 if __name__=="__main__":
+    test_wrapped_review()
     test_largest_skill()
     test_fixed_outlines()
     test_ellen()

@@ -28,7 +28,7 @@ class Device:
     @property
     def key(self):
         return (
-            f"{self.logical}-{self.physical}-{self.efficient}-{self.ram}-{self.mask:x}"
+            f"normal-{self.logical}-{self.physical}-{self.efficient}-{self.ram}-{self.mask:x}"
         )
 
 
@@ -54,8 +54,8 @@ def describe(rows, allowed, logical, ram, free):
         hybrid = any(c > low for i, c in cores.values())
         mask = sum(1 << i for i, c in cores.values() if hybrid and c == low)
         slow = mask.bit_count()
-    # Reserve foreground cores and memory. A manual cap never overrides these.
-    usable = slow or max(1, physical - max(1, (physical + 3) // 4))
+    # Limit concurrent jobs for UI and RAM headroom, independent of CPU class.
+    usable = max(1, physical - max(1, (physical + 3) // 4))
     maximum = max(1, min(usable, (free - 1536) // 384, 60))
     return Device(logical, physical, slow, mask, ram, maximum)
 

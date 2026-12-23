@@ -221,10 +221,9 @@ def stream_part(p, bank, values, evidence):
     return extract(p)
 
 
-_plan = None
 
 
-_floor = _boost = _live_menu = None
+_floor = _live_menu = None
 
 
 def publish_menu(shared, generation, menu):
@@ -247,29 +246,14 @@ def current_menu(generation):
         return (int(rnd), tuple(int(k) for k in fields[3:] if k),
                 tuple(fields[:3]), int(spent), "lot" if lot else "buy")
 
-_fast = 0
-
-
-def init_worker(generation, plan=None, floor=None, boost=None, fast=0, shared=None, live_menu=None):
+def init_worker(generation, floor=None, shared=None, live_menu=None):
+    from worker_schedule import normal_priority
+    normal_priority()
     if shared:
         from valuation.accelerator import connect
         connect(shared)
-    global _floor, _boost, _fast
-    _floor, _boost, _fast = floor, boost, 0
-    global epoch, _plan, _live_menu
-    _live_menu = live_menu
-    epoch = generation
-    _plan = plan
-    if os.name == "nt":
-        import ctypes
-
-        ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x4000)
-        if plan:
-            from worker_schedule import install
-
-            slot = install(plan)
-            if slot in (0, 1) and fast and not plan[2].value:
-                _fast = fast
+    global epoch, _floor, _live_menu
+    _floor, _live_menu, epoch = floor, live_menu, generation
 
 
 def timed_sample(job, seed, size):
@@ -280,30 +264,14 @@ def timed_sample(job, seed, size):
     from valuation import accelerator, placement
     gpu, native = accelerator.gpu_calls, placement.native_batches
     timing = {}
-    boosted = bool(_fast and _boost.value and _plan and not _plan[2].value)
-    if boosted:
-        from worker_schedule import configure
-        if not configure("split", _fast):
-            _plan[2].value = 1
-            boosted = False
-    try:
-        result = sample(job, seed, size, timing, compact=True)
-    finally:
-        if boosted and _plan and not configure("split", _plan[0][1]):
-            _plan[2].value = 1
+    result = sample(job, seed, size, timing, compact=True)
     timing.update(gpuWeightCalls=accelerator.gpu_calls-gpu,
                   nativeBatches=placement.native_batches-native)
-    timing.update(worker=time.perf_counter()-started, cpu=time.process_time()-cpu, fastJobs=int(boosted))
+    timing.update(worker=time.perf_counter()-started, cpu=time.process_time()-cpu)
     return result, timing
 
 
 def sample(job, seed, size, timing=None, *, compact=False):
-    global _plan
-    if _plan and _plan[2].value:
-        from worker_schedule import configure
-
-        configure("baseline", _plan[0][2])
-        _plan = None
     generation, evidence, bank, values, model, menu = job
     # A menu change retires card work, but not the identical box solve.
     token = obsolete.set(lambda: generation < _floor.value if _floor is not None
@@ -827,7 +795,7 @@ def cost_report(costs, merged_cpu, routes, running):
         gain = float(merged_cpu["gain",routes.selected])
         out.update(workerEssGain=round(gain,2),essPerCpuSecond=round(gain/costs["cpu"],2))
     out.update(gpuWeightCalls=costs["gpuWeightCalls"], nativeBatches=costs["nativeBatches"],
-               inFlight=running, carriedJobs=costs["carriedJobs"], carriedQuotes=costs["carriedQuotes"], fastJobs=costs["fastJobs"],
+               inFlight=running, carriedJobs=costs["carriedJobs"], carriedQuotes=costs["carriedQuotes"], lowCpuJobs=costs["lowCpuJobs"],
                selectedCpuMs=round(merged_cpu[routes.selected]*1000, 2))
     out.update(lowEss=costs["lowEss"], lowLayouts=costs["lowLayouts"])
     return out
@@ -842,14 +810,11 @@ class Stream:
     """One owner thread. Never wait for a process on the recognition path."""
 
     def __init__(self, workers=None, *, schedule=None, profile_path=None, prefs=None):
-        from worker_schedule import Capacity, available, topology
 
         self.ctx = mp.get_context("spawn")
         self.plan = None
         self.transition = False
-        self.boost = self.ctx.RawValue("i", 0)
         self.floor = self.ctx.RawValue("q", 0)
-        self.fast = 0
         self.gpu=None
         self.adaptive=None
         self.schedule=schedule or os.getenv("AUCTION_SAMPLER","adaptive" if os.name=="nt" else "baseline")
@@ -859,29 +824,8 @@ class Stream:
             self.set_policy(prefs or {})
             workers=self.adaptive.device.maximum
         self.cool_until = 0.0
-        self.next_check = 0.0
-        cpus = (
-            topology()
-            if workers is None and self.schedule in ("auto", "split", "efficient")
-            else None
-        )
         self.last_spike = None
-        if self.adaptive:
-            mask=self.adaptive.device.mask
-            if mask:
-                self.plan=((mask,mask,0),self.ctx.Value("i",0),self.ctx.RawValue("i",0))
-        elif cpus and available():
-            if self.schedule == "efficient":
-                # Two physical P cores at most. Do not expand the worker pool.
-                if os.getenv("AUCTION_BORROW", "1") == "1":
-                    first = cpus[0] & -cpus[0]
-                    rest = cpus[0] ^ first
-                    self.fast = first | (rest & -rest)
-                cpus = (cpus[1], cpus[1], cpus[2])
-            self.plan = (cpus, self.ctx.Value("i", 0), self.ctx.RawValue("i", 0))
-            self.control = Capacity(self.schedule == "efficient")
-            workers = 12 if self.schedule == "efficient" else 16
-        else:
+        if not self.adaptive:
             self.schedule = "baseline"
         self.workers = workers if self.adaptive else min(workers or 8, max(1, (os.cpu_count() or 2) - 2))
         self.target = self.workers
@@ -943,7 +887,6 @@ class Stream:
         if (self.plan or self.adaptive) and spike > (0.115 if self.bidding else 0.140):
             if self.last_spike and now - self.last_spike < 2.0:
                 self.cool_until = now + 1.0
-                if hasattr(self,"boost"):self.boost.value = 0
             self.last_spike = now
         # Never halve the entire pool for a single OCR cold start.
         # A normal 4K capture can take 75-100 ms even at idle. Keep
@@ -1029,10 +972,6 @@ class Stream:
     def request_work(self, reader, evidence, sig, menu):
         self.bidding = reader.phase == "bid"
         self.transition = bool(reader.audit.get("transition"))
-        self.boost.value = int(bool(self.fast and (self.transition or reader.phase == "buy")
-                                    and not self.bidding and time.monotonic() >= self.cool_until
-                                    and not self.slow and self.target >= 8 and not self.plan[2].value
-                                    and time.monotonic() >= self.control.cool_until))
         self.bounds = getattr(getattr(reader, "price_axis", None), "bounds", None)
         key = (self.match, reader.venue, evidence.key)
         # A pending menu first pass may still be running at the bid transition.
@@ -1099,7 +1038,6 @@ class Stream:
             reader.audit["stream_error"] = self.error
 
     def invalidate(self):
-        self.boost.value = 0
         self.floor.value = self.epoch.value + 1
         self.epoch.value += 1
         self.request = self.latest = None
@@ -1117,7 +1055,7 @@ class Stream:
             self.workers,
             mp_context=self.ctx,
             initializer=init_worker,
-            initargs=(self.epoch,self.plan,self.floor,self.boost,self.fast,self.gpu.shared if self.gpu else None,self.live_menu),
+            initargs=(self.epoch,self.floor,self.gpu.shared if self.gpu else None,self.live_menu),
         )
         # On Windows the first submit pays for spawning and importing the
         # worker. On larger machines prepare the three initial menu jobs
@@ -1264,22 +1202,8 @@ class Stream:
                     self.wake.clear()
                     continue
                 bid = self.bidding
-                capacity = (
-                    min(self.target, 4 if bid else 8)
-                    if self.plan
-                    else (min(self.target, 4) if bid else self.target)
-                )
-                mode = "fallback" if self.plan else "baseline"
-                if (
-                    self.plan and not self.adaptive
-                    and not self.plan[2].value
-                    and time.monotonic() >= self.next_check
-                ):
-                    from worker_schedule import available
-
-                    self.next_check = time.monotonic() + 3.0
-                    if not available():
-                        self.plan[2].value = 1
+                capacity = min(self.target, 4) if bid else self.target
+                mode = "baseline"
                 if self.adaptive:
                     now=time.monotonic()
                     if self.gpu and now<self.cool_until:
@@ -1288,22 +1212,6 @@ class Stream:
                         routes.accepted[routes.selected]-remote[routes.selected],
                         merged_cpu["gain",routes.selected],now,self.target,now<self.cool_until)
                     mode=self.adaptive.phase
-                elif self.plan and not self.plan[2].value:
-                    now = time.monotonic()
-                    if self.schedule == "split":
-                        capacity = min(self.target, 8 if bid else 16)
-                        mode = "split"
-                    else:
-                        capacity = self.control.budget(
-                            generation,
-                            bid,
-                            routes.selected,
-                            routes.accepted[routes.selected] - remote[routes.selected],
-                            now,
-                            self.target,
-                            now < self.cool_until,
-                        )
-                        mode = self.control.phase
                 if menu == "first" and self.peer and self.peer_enabled:
                     for seed, hit in self.peer.drain(generation):
                         peer_done += 1
@@ -1350,6 +1258,8 @@ class Stream:
                         result, timing = f.result()
                         quoted = timing.pop("quoteGeneration", None)
                         costs.update(timing)
+                        if timing["worker"] >= 2 and timing["cpu"] < .2 * timing["worker"]:
+                            costs["lowCpuJobs"] += 1
                         costs["queueAndTransfer"] += max(0, time.perf_counter()-sent-timing["worker"])
                         if result and source != generation:
                             if quoted != generation:

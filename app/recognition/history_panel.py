@@ -83,7 +83,7 @@ def agent_row(text):
 def parse(whole, detail):
     if whole[1] < .79 or detail[1] < .79:
         return None
-    line = re.sub(r"\s", "", whole[0]).replace("轮廊","轮廓")
+    line = re.sub(r"\s", "", whole[0]).replace("轮廊","轮廓").lstrip("）)")
     detail_text = re.sub(r"\s","",detail[0]).replace("轮廊","轮廓")
     # A personal passive skill row has no source colon. Confirm it on
     # both crops. 刷 sometimes loses its left stroke in the small text.
@@ -125,19 +125,40 @@ def row_starts(lines):
     return [i for i,y in enumerate(lines) if not i or y-lines[i-1]>=23]
 
 
-def scan(im, read, *, newest=False):
+def continuation(im, cy, read):
+    # A full-width crop of a short answer can hallucinate digits in the
+    # empty right margin. Include every bright glyph, including punctuation.
+    ink = im[cy-7:cy+8, 491:805].max(axis=2)
+    xs = np.flatnonzero((ink > 150).any(axis=0))
+    wide = [(491, cy-10, 805, cy+10), (493, cy-9, 801, cy+9)]
+    crops = [wide]
+    if len(xs) and xs[-1] < 272:
+        right = max(550, 491 + int(xs[-1]) + 12)
+        crops.insert(0, [(491, cy-10, right, cy+10), (493, cy-9, right+3, cy+9)])
+    for boxes in crops:
+        tail, alt = read(im, boxes)
+        if any("线索" in word for word, _ in (tail, alt)):
+            return None
+        if min(tail[1], alt[1]) >= .78:
+            return tail, alt
+    return None
+
+
+def scan(im, read, *, newest=False, known=None, indexed=False):
     lines = bands(im)
     if not lines:
-        return []
+        return {} if indexed else []
     # A continuation must not be treated as an independent answer. Read
     # it separately only when the heading alone cannot determine the row.
     starts = row_starts(lines)
     if newest:
         starts = starts[:2]
+    known = known or {}
+    starts = [i for i in starts if i not in known]
     boxes = [(x, lines[i]-10, right, lines[i]+10) for i in starts
              for x, right in ((491,805), (555,803))]
-    words = read(im, boxes)
-    result = []
+    words = read(im, boxes) if boxes else []
+    result = dict(known)
     for j, i in enumerate(starts):
         y = lines[i]
         full, body = words[j*2:j*2+2]
@@ -146,14 +167,15 @@ def scan(im, read, *, newest=False):
             # the two-character continuation, whose crop is mostly blank.
             heading = parse(full,body)
             if heading and heading[0] == "listed":
-                result.append(heading)
+                result[i] = heading
                 continue
             # Wrapped answers have no second source label. Re-read the
             # continuation without removing the prefix column.
             cy = lines[i+1]
-            tail, alt = read(im, [(491, cy-10, 805, cy+10), (493, cy-9, 801, cy+9)])
-            if min(tail[1], alt[1]) < .78 or "线索" in tail[0]:
+            pair = continuation(im, cy, read)
+            if not pair:
                 continue
+            tail, alt = pair
             full = full[0]+tail[0], full[1]
             body = body[0]+alt[0], body[1]
         entry = parse(full, body)
@@ -192,8 +214,8 @@ def scan(im, read, *, newest=False):
                             entry = None
                             break
         if entry:
-            result.append(entry)
-    return result
+            result[i] = entry
+    return result if indexed else [result[i] for i in sorted(result)]
 
 
 # Single private OCR engine. A delayed read must never touch the live reader's
@@ -207,13 +229,13 @@ def _engine():
     return RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1, rec_batch_num=12)
 
 
-def _page(im, newest=False):
+def _page(im, known, newest=False):
     from .screen import read_regions
     started = monotonic()
     memo = {}
     def read(image, boxes):
         return read_regions(image, boxes, "history", memo, _engine())
-    rows = scan(im, read, newest=newest)
+    rows = scan(im, read, newest=newest, known=known, indexed=True)
     return rows, round((monotonic() - started) * 1000)
 
 
@@ -237,10 +259,50 @@ class History:
         self.sample = None
         self.recognized = None
 
+        self.reset_page()
+
+    def reset_page(self):
+        self.anchor = None
+        self.known = {}
+        self.last_rows = {}
+        self.summary = None
+        self.changes = {}
+        self.previous.clear()
+        self.sample = self.recognized = None
+        self.quick_reads = 0
+
+    def progress(self, total):
+        if not total:
+            return "未检测到完整线索，请稍微滚动列表"
+        if self.summary is None:
+            return "正在复核本页线索"
+        status = self.summary
+        n = status["verified"]
+        text = f"已核实 {n}/{total} 条"
+        if status["conflicts"]:
+            text += " · 数值冲突，保留原值"
+        if self.changes:
+            text += f" · 补读或纠正 {len(self.changes)} 条"
+        if status["missing"]:
+            text += f" · {status['missing']} 条未读，正在重试"
+        elif status.get("blocked"):
+            text += f" · {status['blocked']} 条无法确认，未写入"
+        elif n < total and not status["conflicts"]:
+            text += " · 复核中"
+        elif n == total:
+            text += " · 收起后复核格盘"
+        return text
+
     def poll(self, im, audit):
         """Accept independent reads only while the same page is still visible."""
         self.open = True
         region = im[72:441, 487:807]
+        if self.anchor is None or not _same(region, self.anchor):
+            self.reset_page()
+            self.anchor = region.copy()
+            if self.pending is not None:
+                self.pending[0].cancel()
+                self.pending = None
         if self.sample is not None:
             if _same(region, self.sample):
                 return self.recognized
@@ -258,6 +320,13 @@ class History:
                     self.previous.clear()
                     return None
                 rows, ms = future.result()
+                if isinstance(rows, dict):
+                    # Only freeze a row after two reads at the same position.
+                    self.known = {i: v for i, v in rows.items()
+                                  if self.last_rows.get(i) == v}
+                    self.previous.intersection_update(self.known.values())
+                    self.last_rows = rows
+                    rows = [rows[i] for i in sorted(rows)]
                 audit["historyOcrMs"] = ms
                 if self.quick_reads < 2 and len(bands(im)) > 4:
                     self.quick_reads += 1
@@ -272,7 +341,7 @@ class History:
         # The game prepends new clues. Prioritize two independent reads of
         # the newest entries, then scan every row. Never cache a partial page.
         newest = self.quick_reads < 2 and len(bands(im)) > 4
-        self.pending = _worker.submit(_page, im.copy(), newest), region.copy()
+        self.pending = _worker.submit(_page, im.copy(), self.known.copy(), newest), region.copy()
         audit["historyPanel"] = dict(pending=True)
         return None
 
@@ -294,18 +363,18 @@ class History:
         return rows
 
     def close(self):
-        self.quick_reads = 0
+        if self.open:
+            self.reset_page()
         if self.pending is not None:
             self.pending[0].cancel()
             self.pending = None
-        if self.open:
-            self.sample = self.recognized = None
-            self.previous.clear()
-            self.open = False
+        self.open = False
 
     def observe(self, reader, entries):
         # Two crops per line, then agreement in two consecutive frames.
         # Never invent a round, opponent, item, fee, or award from list order.
+        read_count = len(entries)
+        occurrences = Counter(entries)
         entries = {x for x in entries if x[0] != "largest_price" or reader.hero == 4}
         counts = Counter(k for src, k, amount in entries if amount is not None)
         current = {x for x in entries if x[2] is None or counts[x[1]] == 1}
@@ -313,7 +382,11 @@ class History:
         self.previous = current
         self.open = True
         audit = dict(rows=len(entries), stable=len(stable), recovered=[], conflicts=[])
+        audit["readRows"] = read_count
+        verified = 0
+        blocked = read_count - sum(occurrences[x] for x in current)
         for src, k, amount in sorted(stable):
+            verified += occurrences[src, k, amount]
             if src == "role":
                 audit["skillRole"] = k
                 continue
@@ -336,10 +409,16 @@ class History:
                         self.outlines.add(k)
                     else:
                         self.graded.add(k)
+                else:
+                    blocked += occurrences[src, k, amount]
+                    verified -= occurrences[src, k, amount]
                 continue
             if src == "skill":
                 if reader.hero == 5:
                     self.skills.add(k)
+                else:
+                    blocked += occurrences[src, k, amount]
+                    verified -= occurrences[src, k, amount]
                 continue
             if src == "gift":
                 # The local seat is 1. Do not infer ownership from the
@@ -350,8 +429,12 @@ class History:
                 private = any(v[0] == rd for v in locked.values())
                 if (rd not in (2,3,4) or seat not in (None,1)
                         or reader.rush_confirmed or not (private or seat==1)):
+                    blocked += occurrences[src, k, amount]
+                    verified -= occurrences[src, k, amount]
                     continue
                 if amount is None or (k not in locked and len(locked)>=(3 if reader.hero==11 else 1)):
+                    blocked += occurrences[src, k, amount]
+                    verified -= occurrences[src, k, amount]
                     continue
             if amount is not None:
                 slots = [slot for slot in reader.book.entries if slot[0]==src and slot[2]==k]
@@ -363,9 +446,12 @@ class History:
                     continue
                 if before != amount:
                     audit["recovered"].append(k)
+                    self.changes[k] = amount
                 if src == "gift":
                     locked[k]=(rd,k,amount)
             self.confirmed.add((src,k,amount))
+        audit["blocked"] = blocked
+        audit["verified"] = max(0, verified - len(audit["conflicts"]))
         if "historyOcrMs" in reader.audit:
             audit["ocrMs"] = reader.audit["historyOcrMs"]
         if reader.audit.get("historyNewest"):

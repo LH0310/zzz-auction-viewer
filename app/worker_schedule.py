@@ -2,7 +2,7 @@
 
 import os
 
-BELOW = 0x4000
+NORMAL = 0x20
 
 
 def masks(rows, allowed):
@@ -68,27 +68,18 @@ def topology():
         return None
 
 
-def configure(mode, mask=0):
-    """Called only inside sampling children."""
+def normal_priority():
+    """Keep Windows in charge of CPU placement, including on hybrid CPUs."""
     if os.name != "nt":
-        return False
+        return True
     import ctypes as c
 
-    k = c.windll.kernel32
-    child = c.c_void_p(-1)
-    if mode == "baseline":
-        if mask:
-            k.SetProcessAffinityMask(child, c.c_size_t(mask))
-        return bool(k.SetPriorityClass(child, BELOW))
-    if mode not in ("below", "mixed", "split") or (mode != "below" and not mask):
-        k.SetPriorityClass(child, BELOW)
-        return False
-    if not k.SetPriorityClass(child, BELOW):
-        return False
-    if mask and not k.SetProcessAffinityMask(child, c.c_size_t(mask)):
-        k.SetPriorityClass(child, BELOW)
-        return False
-    return True
+    return bool(c.windll.kernel32.SetPriorityClass(c.c_void_p(-1), NORMAL))
+
+
+def configure(mode, mask=0):
+    # Compatibility for old replay scripts. Never pin or lower a worker.
+    return normal_priority()
 
 
 def available():
@@ -104,22 +95,6 @@ def available():
         )
     except (OSError, AttributeError):
         return False
-
-
-def install(plan):
-    """Each spawned child claims one slot. Failure disables the entire experiment."""
-    cpus, ordinal, failed = plan
-    with ordinal.get_lock():
-        index = ordinal.value
-        ordinal.value += 1
-    if failed.value:
-        return
-    try:
-        if not configure("split", cpus[int(index % 4 != 0)]):
-            failed.value = 1
-    except (OSError, AttributeError, ValueError):
-        failed.value = 1
-    return index
 
 
 class Capacity:

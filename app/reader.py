@@ -1531,14 +1531,22 @@ class Reader:
     if history_panel.mode(im)!='record':
         self.history.close()
         return out('read','已有线索','切到「记录」可复核已获线索')
+    lines=history_panel.bands(im)
+    total=len(history_panel.row_starts(lines))
     if self.stream is not None:
         entries=self.history.poll(im,self.audit)
         if entries is None:
-            return out('read','已有线索','正在复核本页线索',gridRetained=True)
+            panel=self.audit["historyPanel"]
+            panel["total"]=total
+            if self.history.summary:
+                panel.update({k:self.history.summary[k] for k in ("verified","missing")})
+            return out('read','已有线索',self.history.progress(total),gridRetained=True,
+                receipts=self.book.labels(txt,fact_value)+self.history.labels(self.book,txt,fact_value))
     else:
         entries=self.history.read(im,self.ocr)
     status=self.history.observe(self,entries)
-    status["bands"]=len(history_panel.bands(im))
+    status.update(bands=len(lines),total=total,missing=max(0,total-status["readRows"]))
+    self.history.summary=status
     if self.role=='auto' and status.get('skillRole'):
         previous=self.hero
         self.hero=self.role_evidence.resolve(previous,status['skillRole'],self.audit,history=True)
@@ -1547,12 +1555,7 @@ class Reader:
         if not self.audit.get('correctedAmounts'):self.invalidate_advice()
     self.disclosures.listed.update(self.history.skills)
     labels=self.book.labels(txt,fact_value)+self.history.labels(self.book,txt,fact_value)
-    if status['conflicts']:
-        message='线索记录与已知数值冲突，保留原值'
-    elif status['recovered']:
-        message='补读 '+ '、'.join(txt(k)+' '+fact_value(k,self.facts[k]) for k in status['recovered'])
-    else:
-        message=f"本页核实 {status['stable']} 条 · 收起后复核格盘"
+    message=self.history.progress(total)
     return out('read','已有线索',message,receipts=labels,gridRetained=True,
         facts=[txt(k)+' '+fact_value(k,v) for k,v in self.facts.items()])
 
@@ -1573,8 +1576,6 @@ class Reader:
     if phase!='bid':
         self.final_grid=None
     self.phase=phase
-    if phase in ('lot','bid','settle') and getattr(self.stream,'boost',None) is not None:
-        self.stream.boost.value=0
     if phase=='history':
         return self.history_view(im)
     self.history.close()

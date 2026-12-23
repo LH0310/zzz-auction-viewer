@@ -96,7 +96,7 @@ def reasons(phase, reader, out):
         panel = a.get("historyPanel") or {}
         if panel.get("conflicts") or panel.get("error"):
             yield "history_conflict"
-        elif not panel.get("pending") and not panel.get("stable"):
+        elif not panel.get("pending") and (not panel.get("stable") or panel.get("missing")):
             yield "history_unread"
         # Even a silent missed line should leave the original page for review.
         yield "history_page"
