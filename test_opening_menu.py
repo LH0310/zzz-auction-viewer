@@ -124,7 +124,30 @@ def test_second_purchase():
     assert second_purchase(r,1,[(8104,6000,False),rows[1],(2601,None,True)],6000)
 
 
+def test_opening_depth_and_signals():
+    from box_stream import opening_depth
+    e = SimpleNamespace(facts=(),tiles=(),closed="")
+    assert opening_depth(e,10,.3)==2 and opening_depth(e,1,.3)==1
+    assert opening_depth(e,10,1.6)==10
+    e.tiles = (("x",1),)
+    assert opening_depth(e,10,.3)==10
+    e.facts = ((8515,100),)
+    assert opening_depth(e,10,.3)==2
+    # Future payoffs and observable fields can change independently.
+    rng = np.random.default_rng(99)
+    n = 120
+    post = dict(w=np.full(n,1/n),v=np.arange(n)+5000000,source=SimpleNamespace(),
+                ess=n,_paired=True,_drawSeed=3000001,_ceiling_payoffs={1:True})
+    live = rng.random((n,12))>.2
+    signal = rng.integers(0,15,live.shape)
+    scratch = {}
+    for labels in (signal,signal,signal+1):
+        args = post,live,None,4,rng.integers(0,3,n),rng.random((8,n)),np.arange(n)%4
+        assert joint_categories(*args,signal=labels,prepared=scratch)==joint_categories(*args,signal=labels)
+
+
 if __name__=="__main__":
+    test_opening_depth_and_signals()
     test_second_purchase()
     test_hands()
     test_options()

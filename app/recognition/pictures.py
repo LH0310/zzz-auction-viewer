@@ -1,5 +1,7 @@
 """Recheck confirmed outlines after a visible reveal. Log scores, never pixels."""
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+import os
 
 import cv2 as cv
 import numpy as np
@@ -159,6 +161,26 @@ def displayed_pictures(tiles, identity, offers, phase, confirmed, audit, *, larg
     return [t for t in visible if locate(t) not in identity.locked]
 
 
+# Keep the capture loop nonblocking. Use at most one additional thread for
+# a multi-item reveal. Each lane owns its cache, even when a task raises.
+_assist = ThreadPoolExecutor(1, thread_name_prefix="picture-assist")
+
+
+def review_batch(grid, targets, cache, extra_cache, diagnostics):
+    if len(targets) < 3 or (os.cpu_count() or 1) < 4:
+        return inspect_pictures(grid, targets, cache, diagnostics)
+    split = (len(targets) + 1) // 2
+    tail = []
+    future = _assist.submit(inspect_pictures, grid, targets[split:], extra_cache, tail)
+    try:
+        hits = inspect_pictures(grid, targets[:split], cache, diagnostics)
+    finally:
+        more = future.result()
+    diagnostics.extend(tail)
+    hits.update(more)
+    return hits
+
+
 class PictureReview:
     """Follow verified reveal locations briefly across menu boundaries."""
     def __init__(self):
@@ -166,6 +188,7 @@ class PictureReview:
         self.frames = deque(maxlen=5)
         self.early = deque(maxlen=3)
         self.cache = {}
+        self.extra_cache = {}
         self.future = None
         self.votes = {}
         self.targets = {}
@@ -232,7 +255,13 @@ class PictureReview:
         if now-self.last >= .075:
             self.last = now
             self.frames.append((grid.copy(),targets))
-        if not self.future and self.frames:
-            pic,targets = self.frames.popleft()
-            self.diagnostics = []
-            self.future = picture_worker().submit(inspect_pictures,pic,targets,self.cache,self.diagnostics)
+        while not self.future and self.frames:
+            # Earlier frames can still contain an expensive search for
+            # artwork that has since reached the three-vote threshold.
+            pic,queued = self.frames.popleft()
+            queued = [t for t in queued if locate(t) not in identity.locked
+                      and locate(t) not in identity.disputed]
+            if queued:
+                self.diagnostics = []
+                self.future = picture_worker().submit(
+                    review_batch,pic,queued,self.cache,self.extra_cache,self.diagnostics)

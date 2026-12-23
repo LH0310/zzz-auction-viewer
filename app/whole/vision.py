@@ -16,7 +16,9 @@ def grad(a):
 # Indexes refer to development-only normalized portrait descriptors.
 SKILLS={1:'轮廓透视',2:'逐级揭示',3:'收藏揭示',4:'线索窃取',5:'品类揭示',6:'额外揭示',7:'免费线索',8:'品质全显',9:'高阶线索',10:'Z级检测',11:'额外线索',12:'贵重检测'}
 # Reject dimmed views, overlays and unlabelled extensions.
-IDS={0:5,1:6,3:2,5:5,8:12,9:3,10:7,11:1,12:12,13:4,14:9,16:1,17:11,18:3,21:9,25:5,26:10,27:2}
+# The two silver-haired portraits are distinct. 1 and 21 are the same
+# high-star agent under different seat badges. 19 is the extra-reveal agent.
+IDS={0:5,1:9,3:2,5:5,8:12,9:3,10:7,11:1,12:12,13:4,14:9,16:1,17:11,18:3,19:6,21:9,25:5,26:10,27:2}
 data=dict(np.load(HERE/'vectors.npz')) if (HERE/'vectors.npz').exists() else {}
 def norm(z):
     z=z-z.mean(axis=-1,keepdims=True)

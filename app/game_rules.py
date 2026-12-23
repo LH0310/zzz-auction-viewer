@@ -56,6 +56,14 @@ def reveal_fields(key):
 CATS = ["战术装备", "工业物资", "珠宝饰品", "音像文件", "收藏纪念", "日用服饰"]
 
 
+def clue_member(axis, number, item):
+    """Shared scope for catalogue checks and numeric valuation constraints."""
+    g, c, w, h, _ = item
+    return (axis == 1 or (axis == 2 and g == GRADES[number - 1])
+            or (axis == 3 and c == CATS[number - 1])
+            or (axis == 5 and w*h == number))
+
+
 @dataclass(frozen=True)
 class AuctionRules:
     name: str

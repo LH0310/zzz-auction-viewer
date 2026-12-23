@@ -156,6 +156,9 @@ class Feedback:
                 ):
                     self.visual[key] = [dict(t) for t in reveal["items"]]
                 items = e.get("marks") or self.visual.get(key, [])
+                names = e.get("namedCategories")
+                if names:
+                    items = [t for t in reader.tiles if t.get("c") in names]
                 if priced:
                     matches = [tile_label(t) for t in items if present(t, reader.tiles)]
                 pictures = e.get("pictureMarks")
@@ -171,6 +174,12 @@ class Feedback:
                 detail = f"{count if count else shown}" + (f"/{target}" if target else "") + " 件"
                 applied = bool(count)
                 pending = bool(applied and target and count < target)
+                if names:
+                    complete = set(names).issubset(p.get("completeCategories", ()))
+                    pending = applied and not complete
+                    detail = "、".join(names) + " · " + detail
+                    if pending:
+                        detail += " · 全品类待核"
                 status = "部分计入" if pending else "已计入" if applied else "待核格盘"
                 if (priced and not shown and card["f"] in (3, 7)
                         and not reader.audit.get("picker_open") and not reader.audit.get("value_conflict")):

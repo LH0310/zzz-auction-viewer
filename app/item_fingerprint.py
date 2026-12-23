@@ -534,6 +534,15 @@ def detailed_icon(grid, t):
     if (grade in ("A","B") and w*h == 2 and offsets[0] == offsets[1]
             and low >= .84 and max(v[1] for v in votes) >= .90 and gap >= .12):
         return j,low,gap
+    # Animated C badges sometimes resemble higher grades. Only accept an
+    # exact pose match across both projections with a large margin over
+    # every other legal candidate. The reviewer still needs three frames.
+    if (grade == "C" and w == h == 1 and offsets[0] == offsets[1]
+            and low >= .82 and max(v[1] for v in votes) >= .85 and gap >= .11):
+        peers = [i for i,row in enumerate(ITEMS) if i != j and row[0] == grade
+                 and tuple(row[2:4]) == (w,h)]
+        if peers and all(row[j] - row[peers].max() >= .30 for row in scores):
+            return j,low,gap
     from recognition.pictures import paired_pose
     return paired_pose(grid[y*30:(y+h)*30,x*30:(x+w)*30],t,j,scores)
 

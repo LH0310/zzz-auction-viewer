@@ -18,8 +18,10 @@ from valuation.posterior import distribution as distribution, quantiles as quant
 from presentation import PriceAxis, out, wait, valuation_view
 from decision.rush import compare as compare_rush
 from recognition.early import observe_fee
+from recognition.numeric import NumericEvidence, feasible
 from scan import matcher,cv as cv
 from recognition.legacy import norm,ocr,mark,RapidOCR,board,faces
+from recognition.reveal_guard import RoleEvidence
 from recognition.grid import GridScan
 from recognition.state import BoardState
 from contour_v2 import decoder as grid_decoder
@@ -102,10 +104,11 @@ class Reader:
     self.history=history_panel.History()
     self.bias=(0,0.);self.room_values=();self.opponents=None
     self.role='auto';self.manual=None
+    self.role_evidence=RoleEvidence()
     self.rush_vote=None;self.rush_confirmed=None
     self.rates=Continuation().before('');self.sync_reach()
     self.memo={};self.hero=None
-    self.pending={};self.facts={}
+    self.numeric=NumericEvidence();self.facts={}
     self.room=False;self.started=False;self.done=False;self.lastRound=0;self.phase=None;self.endVotes=0;self.spent=None
 
  def _clear_grid(self):
@@ -156,7 +159,7 @@ class Reader:
     self._clear_grid()
     self.disclosures.listed.update(self.history.skills)
     self.refresh_pending=True
-    self.pending={k:v for k,v in self.pending.items() if k[0]!='derived'}
+    self.numeric.pending.clear()
     # A highest grade inferred from a footprint is not a numeric receipt.
     if self.received.get(8001,(None,))[0]=='derived' and not any(
             e.get('id')==8001 and 'amount' in e for e in self.book.entries.values()):
@@ -196,6 +199,7 @@ class Reader:
     self.failed_evidence=None;self.key=None;self.p=None;self.refiner.reset()
  def options(self,role,reach):
     if role in ('auto','general','miyabi') and self.role!=role:
+        self.role_evidence=RoleEvidence()
         self.preview_cache=None;self.previous_quote=None;self.support.previous=None
         self.bid_preview=None
         self.final_seen=False;self.final_grid=None;self.final_snapshot=None
@@ -323,9 +327,11 @@ class Reader:
     self.reveal_grid=None
     self.ref=ref if ref==self.last_ref else None;self.last_ref=ref
     role=2 if self.role=='miyabi' else (None if self.role=='general' else detected)
-    if role and (not self.hero or role==2):
-        if role==2 and self.hero!=2:self.last_view=None
-        self.hero=role
+    if self.role=='auto':
+        role=self.role_evidence.resolve(self.hero,role,self.audit)
+    if role==2 and self.hero!=2:self.last_view=None
+    if self.audit.get('roleCorrection'):self.invalidate_advice()
+    if role:self.hero=role
     self.issue=None
     epoch=(self.phase,r)
     if self.hero==2:
@@ -859,39 +865,55 @@ class Reader:
             and not self.audit.get('skill_transition') and not self.p.get('cellPrice')):
             self.continuation_scope=(self.venue,self.hero,self.lastRound,key)
     return info
- @staticmethod
- def accept_amount(key,v):
-    if v is None or not key or CARDS[key]['f']!=8:return
-    if key>=8500 and v and v<300:return
-    if key==8002 and not (min(p/(w*h) for _,_,w,h,p in ITEMS)<=v<=max(p/(w*h) for _,_,w,h,p in ITEMS)):return
-    return True
- def record(self,key,v,source=None):
-    if not self.accept_amount(key,v):return
+ accept_amount=staticmethod(feasible)
+
+ def invalidate_advice(self):
+    # Keep the verified board, receipts and budget, but retire every quote
+    # and in-flight estimate based on superseded evidence.
+    self.p=self.box=self.pub=self.view=self.key=self.last_full=None
+    self.rush_key=self.rush_result=self.rush_cache=self.board_request=self.failed_evidence=None
+    self.final_grid=self.final_snapshot=self.final_evidence=self.bid_preview=self.bid_proof=None
+    self.previous_quote=self.preview_cache=self.support.previous=self.continuation_scope=None
+    self.view_key=self.suspended_grid=self.edge_state=None
+    self.menu_advice=MenuAdvice()
+    self.price_axis=PriceAxis()
+    self.support.cancel()
+    self.refiner.reset()
+    if self.stream:self.stream.invalidate()
+
+ def record(self,key,v,source=None,*,history=False):
     source=source or (self.phase,self.audit.get('round',self.lastRound))
-    token=(*source,key)
-    prev,n=self.pending.get(token,(None,0))
-    self.pending[token]=(v,n+1 if v==prev else 1)
-    if v!=prev:return
-    if source[0]!='derived' and self.received.get(key,('',))[0]=='outline':
-        if self.facts[key]==v:
+    old=self.facts.get(key)
+    owner=self.received.get(key,('',None))
+    if not self.numeric.accept(key,v,source,old,owner,self.audit,history):return False
+    if source[0] in ('buy','pub','gift','lot'):
+        self.book.confirm(source,key,v)
+    elif source[0]=='derived':
+        self.audit['derived_highest']=v
+    if old==v:
+        if owner[0] in ('outline','derived') and source[0]!='derived':
             self.received[key]=source
-            self.book.confirm(source,key,v)
             self.duplicates.add(key)
-            return
-        self.received.pop(key);self.facts.pop(key,None)
-    if key in self.facts and self.facts[key]!=v:
-        self.audit['value_conflict']=dict(id=key,source=source[0],round=source[1],amount=v)
-        return
-    if source[0]!='derived':self.book.confirm(source,key,v)
-    else:self.audit['derived_highest']=v
-    if key not in self.facts:
-        before=self.compiled_facts()
-        self.facts[key]=v
-        if self.compiled_facts()==before:
-            self.duplicates.add(key)
-        else:
-            self.p=None
-        self.received[key]=source
+        return True
+    if old is not None:
+        self.duplicates.discard(key)
+        for token,entry in self.book.entries.items():
+            if token[2]==key and 'amount' in entry:
+                entry['amount']=v
+                self.feedback.signature.pop(token,None)
+                self.feedback.rows.pop(token,None)
+        self.history.confirmed={row for row in self.history.confirmed if row[1]!=key}
+        if key in self.gift_locked:
+            self.gift_locked[key]=(self.gift_locked[key][0],key,v)
+        self.invalidate_advice()
+    before=self.compiled_facts()
+    self.facts[key]=v
+    self.received[key]=source
+    if self.compiled_facts()==before:
+        self.duplicates.add(key)
+    else:
+        self.p=None
+    return True
  def offer_values(self,r,offers):
     self.book.observe(self.phase,r,offers)
     for c in offers:
@@ -1435,11 +1457,22 @@ class Reader:
     if limit>1:probe['expected']=limit
     candidates={}
     conflicts=set()
+    groups={}
+    # Keep the revealed category names tied to the actual gift slot. The
+    # same card id with different names is not a second confirmation.
+    for row in (probe,*probe.get('slots',())):
+        names=row.get('namedCategories')
+        if not names:continue
+        key=5000+len(names)
+        if groups.setdefault(key,names)!=names:conflicts.add(key)
     for k,v in (answer,*extras):
         if k not in CARDS or (CARDS[k]['f']==8 and v is None):continue
         if candidates.setdefault(k,v)!=v:conflicts.add(k)
     for k,v in candidates.items():
-        vote=(r,k,v)
+        names=groups.get(k)
+        vote=(r,k,names or v)
+        if k in self.gift_locked and v is not None and k not in conflicts and self.gift_locked[k][0]==r:
+            self.record(k,v,source)
         if k in conflicts or (k in self.gift_locked and self.gift_locked[k]!=vote):
             conflicts.add(k)
             self.gift_vote.pop(k,None)
@@ -1452,14 +1485,18 @@ class Reader:
         self.gift_vote[k]=(vote,now)
         repeat=prev and prev[0]==vote and now-prev[1]<=2.5
         if v is not None:
-            if not repeat:self.pending.pop((*source,k),None)
+            if not repeat:self.numeric.pending.pop((*source,k),None)
             self.record(k,v,source)
         if not repeat:continue
         if v is not None and self.facts.get(k)!=v:
             conflicts.add(k)
             continue
         self.gift_locked[k]=vote
-        self.book.entries.setdefault((*source,k),dict(id=k,source='gift',round=r,slot=0))
+        entry=self.book.entries.setdefault((*source,k),dict(id=k,source='gift',round=r,slot=0))
+        if names:
+            entry['namedCategories']=names
+            self.history.skills.update(names)
+            self.disclosures.listed.update(names)
     if conflicts:
         probe['conflicts']=sorted(conflicts)
         if limit==1:return wait('抢拍赠礼读数冲突，保留已确认线索')
@@ -1468,6 +1505,9 @@ class Reader:
     offers=[]
     for _,k,v in self.gift_locked.values():
         card=dict(id=k,given=True,price=None,source='gift',sourceRound=r)
+        if k in (5001,5002) and v:
+            card['namedCategories']=v
+            v=None
         if v is not None:card.update(amount=v,amountStatus='read')
         offers.append(card)
     self.audit['offers']=offers
@@ -1499,12 +1539,12 @@ class Reader:
         entries=self.history.read(im,self.ocr)
     status=self.history.observe(self,entries)
     status["bands"]=len(history_panel.bands(im))
-    if status['recovered'] or status.get('skillCount'):
-        self.p=self.box=self.pub=self.view=None
-        self.rush_key=self.board_request=self.failed_evidence=None
-        self.support.cancel()
-        self.refiner.reset()
-        if self.stream:self.stream.invalidate()
+    if self.role=='auto' and status.get('skillRole'):
+        previous=self.hero
+        self.hero=self.role_evidence.resolve(previous,status['skillRole'],self.audit,history=True)
+        if self.hero!=previous:status['roleChanged']=True
+    if status['recovered'] or status.get('skillCount') or status.get('roleChanged'):
+        if not self.audit.get('correctedAmounts'):self.invalidate_advice()
     self.disclosures.listed.update(self.history.skills)
     labels=self.book.labels(txt,fact_value)+self.history.labels(self.book,txt,fact_value)
     if status['conflicts']:

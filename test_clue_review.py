@@ -103,6 +103,18 @@ def test_wrapped_acquired():
     assert attempt("000。") == (8512,502000,())
     assert attempt("001。") is None
     assert attempt("00。") is None
+    # A comma can look like a sentence terminator in the first two frames.
+    def acquired(head, lower, other):
+        def read(im, boxes):
+            if tuple(boxes)==cards.wrapped_boxes(0):
+                return [(label,.95),(lower,.95),(label,.97),(other,.94)]
+            return [(head,.96) if b[1]==109 else ("",0.) for b in boxes]
+        return cards.observe(None,"pub",9,read,lambda *_:True,{},{}).offers[0]["amount"]
+    assert acquired(label.replace(", 一","。"),"700。","700。") == 502700
+    assert acquired(label.replace(", 一","。"),"700。","701。") is None
+    assert acquired(label.replace(", 一","。"),"","") == 502
+    assert acquired(label.replace(", 一","。 一"),"700。","700。") == 502700
+
 
 
 def test_receipt_attribution():

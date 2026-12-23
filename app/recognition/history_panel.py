@@ -85,6 +85,12 @@ def parse(whole, detail):
         return None
     line = re.sub(r"\s", "", whole[0]).replace("轮廊","轮廓")
     detail_text = re.sub(r"\s","",detail[0]).replace("轮廊","轮廓")
+    # A personal passive skill row has no source colon. Confirm it on
+    # both crops. 刷 sometimes loses its left stroke in the small text.
+    high_star = r"购阶段只会[刷剧]新4星及以上的线索[。.]?"
+    if (re.fullmatch("个人线索选"+high_star, line)
+            and re.fullmatch("选?"+high_star, detail_text)):
+        return ("role", 9, None)
     agent = agent_row(line)
     if agent:
         # Body crop starts partway through the source-less row. A truncated
@@ -169,7 +175,11 @@ def scan(im, read, *, newest=False):
             if entry:
                 line = re.sub(r"\s","",full[0])
                 source = SOURCES.get(line[:4])
-                if entry[0] in ("count","outline","graded","listed","largest_price"):
+                if entry[0] == "role":
+                    # A retry may not overwrite an explicit source label.
+                    if full[1] >= .79 and not line.startswith("个人线索选购阶段"):
+                        entry = None
+                elif entry[0] in ("count","outline","graded","listed","largest_price"):
                     prior_agent = agent_row(line)
                     if full[1] >= .79 and prior_agent and prior_agent != entry:
                         entry = None
@@ -304,6 +314,9 @@ class History:
         self.open = True
         audit = dict(rows=len(entries), stable=len(stable), recovered=[], conflicts=[])
         for src, k, amount in sorted(stable):
+            if src == "role":
+                audit["skillRole"] = k
+                continue
             if src == "listed":
                 self.skills.add(k)
                 continue
@@ -338,34 +351,20 @@ class History:
                 if (rd not in (2,3,4) or seat not in (None,1)
                         or reader.rush_confirmed or not (private or seat==1)):
                     continue
-                if amount is None or not reader.accept_amount(k,amount):
+                if amount is None or (k not in locked and len(locked)>=(3 if reader.hero==11 else 1)):
                     continue
-                if k in reader.facts and reader.facts[k]!=amount:
-                    audit["conflicts"].append(k)
-                    continue
-                if k not in locked and len(locked)>=(3 if reader.hero==11 else 1):
-                    continue
-                if k not in reader.facts:
-                    reader.facts[k]=amount
-                    reader.received[k]=(src,rd)
-                    audit["recovered"].append(k)
-                reader.book.confirm((src,rd),k,amount)
-                locked[k]=(rd,k,amount)
-                self.confirmed.add((src,k,amount))
-                continue
             if amount is not None:
-                if k in reader.facts and reader.facts[k] != amount:
+                slots = [slot for slot in reader.book.entries if slot[0]==src and slot[2]==k]
+                source = ((src,rd) if src=="gift" else
+                          slots[0][:2] if len(slots)==1 else ("history",None))
+                before = reader.facts.get(k)
+                if not reader.record(k,amount,source,history=True):
                     audit["conflicts"].append(k)
                     continue
-                old = [slot for slot in reader.book.entries if slot[0] == src and slot[2] == k]
-                if k not in reader.facts:
-                    if not reader.accept_amount(k, amount):
-                        continue
-                    reader.facts[k] = amount
-                    reader.received[k] = old[0][:2] if len(old)==1 else ("history", None)
+                if before != amount:
                     audit["recovered"].append(k)
-                if len(old)==1:
-                    reader.book.confirm(old[0][:2], k, amount)
+                if src == "gift":
+                    locked[k]=(rd,k,amount)
             self.confirmed.add((src,k,amount))
         if "historyOcrMs" in reader.audit:
             audit["ocrMs"] = reader.audit["historyOcrMs"]

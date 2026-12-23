@@ -63,6 +63,19 @@ def opening_budget(evidence, room):
     return 224
 
 
+def opening_depth(evidence, depth, elapsed):
+    # Without any evidence the first solve races only for a price preview.
+    # Avoid queuing a full pool of large jobs cancelled at menu entry.
+    # Keep one independent full-size backup and lift the cap on timeout.
+    if not evidence.facts and not evidence.tiles and not evidence.closed and elapsed < 1.5:
+        return min(depth, 2)
+    if not evidence.facts and evidence.closed == "C" and elapsed < .65:
+        return min(depth, 3)
+    if elapsed < 1.5 and any(k == 8515 for k, _ in evidence.facts):
+        return min(depth, 2)
+    return depth
+
+
 def first_budget(evidence, room, seed):
     # Both hosts must reproduce the same batch from the seed alone.
     base = stream_budget(evidence, room)
@@ -1247,17 +1260,8 @@ class Stream:
                             peer_hits += 1
                             replay.append(seed)
                 depth = target_depth() if sig else capacity if menu == "first" else min(capacity, 3)
-                # Empty opening facts have a cheap first pass. Avoid filling
-                # the spawn queue with speculative work retired at menu entry.
-                if (menu=="first" and not completed_count and not evidence.facts
-                        and evidence.closed=="C" and time.monotonic()-started<.65):
-                    depth=min(depth,3)
-                # Concurrent copies of the large one-cell price table
-                # compete for memory bandwidth before the first result.
-                # Race two full solves, then reopen on rejection or timeout.
-                if (menu == "first" and not completed_count and time.monotonic()-started < 1.5
-                        and any(k==8515 for k,_ in evidence.facts)):
-                    depth = min(depth, 2)
+                if menu == "first" and not completed_count:
+                    depth = opening_depth(evidence, depth, time.monotonic()-started)
                 while (
                     len(pending) < depth
                     and generation == self.epoch.value

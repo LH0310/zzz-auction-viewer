@@ -57,18 +57,23 @@ RESULT_BOXES = frozenset(b for slot in range(3)
                          for b in retry_boxes(slot) + wrapped_boxes(slot))
 
 
-def wrapped_result(im, slot, expected, top, read):
+def wrapped_result(im, slot, expected, top, read, audit=None):
     """Read both halves twice, without inferring category names from icons."""
     label = norm(top)
     category = expected is None and label.startswith(("已揭示","已提示")) and "品类下全部" in label
-    mean = (expected is not None and 8500 <= expected < 8600
-            and re.search(r"为\s*\d{1,3}\s*[,，、]\s*[一—-]?\s*$", top))
-    if not (category or mean) or "?" in label:
+    amount_prefix = (expected is not None and (expected == 8002 or 8300 <= expected < 8600)
+                     and re.search(r"为\s*(\d{1,3})\s*[,，、。.．]\s*[一—-]?\s*$", top))
+    if not (category or amount_prefix) or "?" in label:
         return
     words = read(im, list(wrapped_boxes(slot)))
+    # A number visible below an apparent full stop rules out accepting
+    # the first row alone, even if the narrow crops cannot agree yet.
+    if (audit is not None and amount_prefix and "。" in top
+            and any(q >= .80 and re.search(r"\d", line) for line,q in words[1::2])):
+        audit.setdefault("amount_continuation", []).append(slot + 1)
     answers = []
     for (head,h), (tail,t) in zip(words[::2], words[1::2]):
-        if min(h,t) < .80 or not tail.strip().endswith("。"):
+        if min(h,t) < .80 or not tail.strip().endswith(("。", ".")):
             return
         if category:
             text = norm(head + tail)
@@ -83,7 +88,10 @@ def wrapped_result(im, slot, expected, top, read):
             answers.append((5000+len(names), None, names))
         else:
             wrapped = split_number(head,tail)
-            if not wrapped or match(norm(head)) != expected or wrapped != split_number(top,tail):
+            # A thousands separator at the edge is often read as 。. Only
+            # trust the shifted crops if both see the separator and tail.
+            if (not wrapped or match(norm(head)) != expected
+                    or not wrapped.startswith("为"+amount_prefix[1]+",")):
                 return
             amount = value(wrapped,expected)
             if amount is None:
@@ -267,7 +275,7 @@ def observe(im, phase, hero, read, mark, facts, audit):
         recovered = None
         named = ()
         if given:
-            result = wrapped_result(im, i, k, top[0], read)
+            result = wrapped_result(im, i, k, top[0], read, audit)
             if result:
                 k, amount, named = result
                 recovered = k, amount
@@ -281,6 +289,10 @@ def observe(im, phase, hero, read, mark, facts, audit):
         if named:
             card["namedCategories"] = named
         if given and k and CARDS[k]["f"] == 8:
+            if not recovered and i+1 in audit.get("amount_continuation", ()):
+                card.update(amount=None,amountStatus="pending")
+                offers.append(card)
+                continue
             card["amount"] = recovered[1] if recovered else read_amount(
                 im, i, t, k, top, lower, read, facts, audit)
             if k in (8401,8402) and card["amount"] not in PRICES:
@@ -298,7 +310,7 @@ def observe(im, phase, hero, read, mark, facts, audit):
     return Menu(offers, paid_word, bought, title, [top[1] for top in tops])
 
 
-def _gift_known_categories(im, heads, read):
+def _gift_known_categories(im, heads, read, audit=None):
     """Resolve the message naming the categories after a reveal.
 
     A game answer can name the categories rather than repeat the original
@@ -310,30 +322,40 @@ def _gift_known_categories(im, heads, read):
 
     extra, lower, other = read(im, [(599, 127, 810, 144), (599, 139, 700, 158),
                                    (599, 140, 703, 158)])
+    phrase = "品质与品类信息"
     seen = []
+    complete = 0
     for s, confidence in (*heads, extra):
         text = norm(s)
-        if confidence < .8 or "?" in text:
+        if confidence < .8:
             continue
-        m = re.fullmatch(r"已揭示(.+)品类下全部.品的", text)
+        if "?" in text:
+            return
+        m = re.fullmatch(r"已揭示(.+)品类下全部.品的(.*)", text)
         if not m:
             continue
         names = tuple(c for c in CATS if c in m[1])
         if len(names) not in (1, 2) or sum(map(len, names)) != len(m[1]):
-            return None
+            return
         seen.append(names)
-    if len(seen) < 2 or len(set(seen)) != 1:
-        return None
-    for line, confidence in (lower, other):
-        text = norm(line)
-        # One blurred character in the fixed text is tolerable. Never
-        # fuzzy-match a category name, a count, an amount or the owner.
-        phrase = "品质与品类信息"
-        if (confidence < .8 or not text.startswith("品质与品") or "?" in text
-                or len(text) != len(phrase)
-                or sum(a != b for a, b in zip(text, phrase)) > 1):
-            return None
+        # The short crop may lose the last glyph of the first line.
+        # Require two independently complete readings of the same phrase.
+        if not phrase.startswith(m[2]):
+            return
+        if all(q >= .8 and norm(line) and "?" not in norm(line)
+               and _quality_suffix(m[2] + norm(line), phrase) for line,q in (lower, other)):
+            complete += 1
+    if complete < 2 or len(set(seen)) != 1:
+        return
+    if audit is not None:
+        audit["namedCategories"] = seen[0]
     return 5000 + len(seen[0]), None
+
+
+def _quality_suffix(text, phrase):
+    # One blurred glyph in the fixed wording, never in the category name.
+    return (text.startswith("品质与品") and len(text) == len(phrase)
+            and sum(a != b for a,b in zip(text, phrase)) <= 1)
 
 
 def _gift_retry_random(im, words, read):
@@ -496,7 +518,7 @@ def rush_gift(im, read, audit=None):
         if confirmed:
             return confirmed
     if any(norm(s).startswith("已揭示") for s, _ in heads):
-        return _gift_known_categories(im, heads, read)
+        return _gift_known_categories(im, heads, read, audit)
     if any(q < .80 for _, q in heads) and all(norm(s).startswith("随机显示") for s, _ in heads):
         return _gift_retry_random(im, words, read)
     # Short outline labels can be followed by unrelated overlaid text.

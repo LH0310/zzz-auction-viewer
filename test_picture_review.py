@@ -154,7 +154,40 @@ def test_tiny_pair_agreement():
         assert not detailed_icon(grid,tile)
 
 
+def test_small_badge_and_parallel_review():
+    from item_fingerprint import detailed_icon
+    from recognition.pictures import review_batch
+    ids = [i for i,v in enumerate(ITEMS) if v[0]=="C" and v[2:4]==[1,1]]
+    j,peer = ids[:2]
+    rival = next(i for i,v in enumerate(ITEMS) if v[0]=="B")
+    tile = dict(x=2,y=1,w=1,h=1,q="C")
+    a = np.zeros((2,len(ITEMS)))
+    b = a.copy()
+    a[0,j],b[0,j] = .86,.84
+    a[1,rival],b[1,rival] = .73,.71
+    bank = np.eye(len(ITEMS))
+    grid = np.random.default_rng(181).integers(0,256,(300,360,3),np.uint8)
+    with patch("item_fingerprint.atlas",return_value=bank), patch("manifest.refs",return_value=bank), \
+         patch("item_fingerprint.embedding",return_value=a), patch("manifest.feature",return_value=b):
+        assert detailed_icon(grid,tile)[0]==j
+        b[0,peer]=.61
+        assert not detailed_icon(grid,tile)
+        b[0,peer]=0
+        b[:] = b[::-1].copy()
+        assert not detailed_icon(grid,tile)
+    marks = [dict(tile,x=x) for x in range(6)]
+    def fake(grid, group, cache, diagnostics):
+        diagnostics.extend(group)
+        return {locate(t):j for t in group}
+    with patch("recognition.pictures.inspect_pictures",side_effect=fake), \
+         patch("recognition.pictures.os.cpu_count",return_value=8):
+        diag=[]
+        assert review_batch(grid,marks,{},{},diag)=={locate(t):j for t in marks}
+        assert diag==marks
+
+
 if __name__=="__main__":
+    test_small_badge_and_parallel_review()
     test_tiny_pair_agreement()
     test_late_artwork()
     test_missing_card_name()

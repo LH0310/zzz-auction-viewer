@@ -13,7 +13,7 @@ from itertools import accumulate
 from bisect import bisect_right
 
 import numpy as np
-from game_rules import CARDS, CATS, GRADES, grade_signals
+from game_rules import CARDS, CATS, GRADES, grade_signals, clue_member
 
 # In 50-coin catalogue units. Share one monetary search bound across
 # the rolling count forecast, the oriented prefix and the residual solve.
@@ -28,16 +28,7 @@ class Scope:
     mean: float | None = None
 
     def includes(self, item):
-        g, c, w, h, _ = item
-        return (
-            self.axis == 1
-            or self.axis == 2
-            and g == GRADES[self.number - 1]
-            or self.axis == 3
-            and c == CATS[self.number - 1]
-            or self.axis == 5
-            and w * h == self.number
-        )
+        return clue_member(self.axis, self.number, item)
 
     def goal(self, n):
         """Return catalogue units compatible with a displayed two-decimal mean."""

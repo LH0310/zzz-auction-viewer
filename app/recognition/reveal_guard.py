@@ -69,3 +69,43 @@ class RevealGuard:
         if blocked:audit['unverified_rare']=blocked
         return kept
 
+
+
+class RoleEvidence:
+    """Repeated portraits can repair an initial guess, never a verified skill.
+
+    6 and 9 use the same board tracker. Other skills can permanently change
+    the meaning of earlier observations, so do not silently reinterpret them.
+    """
+    def __init__(self):
+        self.confirmed = None
+        self.candidate = None
+        self.votes = 0
+
+    def resolve(self, current, detected, audit, *, history=False):
+        if detected == 2 or current == 2:
+            return 2
+        if current not in (None, 6, 9):
+            return current
+        if history:
+            # Two full/cropped pairs from History.observe.
+            self.confirmed = detected
+        elif detected in (6, 9) and detected == audit.get("skill") and not self.confirmed:
+            self.confirmed = detected
+        if self.confirmed:
+            result = self.confirmed
+        elif not current:
+            result = detected
+        else:
+            if (detected in (6, 9) and detected != current
+                    and detected == audit.get("portrait") and audit.get("portrait_score", 0) >= .90):
+                self.votes = self.votes + 1 if self.candidate == detected else 1
+                self.candidate = detected
+            else:
+                self.votes = 0
+            result = detected if self.votes >= 3 else current
+        if current and result != current:
+            audit["roleCorrection"] = dict(previous=current, hero=result,
+                source="history" if history else "skill" if self.confirmed else "portrait")
+            self.votes = 0
+        return result

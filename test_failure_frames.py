@@ -83,6 +83,20 @@ def test_archive():
         result = replay(event, original=True)
         assert result["inputMatches"] and result["reads"][2]["hero"] != 12345
         assert result["reads"][2]["phase"] == "history", result["reads"]
+        import sys
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]), *sys.path]):
+            from verify_vision import check_incidents
+        labels = rec.root / "expected.json"
+        name = str(event.parent.relative_to(rec.root))
+        labels.write_text(json.dumps({name: {"phase": "history"}}))
+        check_incidents(rec.root)
+        labels.write_text(json.dumps({name: {"hero": 12345}}))
+        try:
+            check_incidents(rec.root)
+        except AssertionError as exc:
+            assert "hero expected" in str(exc)
+        else:
+            raise AssertionError("Accepted an incorrect incident label")
         with patch.object(ff, "RESERVE", 10**20):
             rec = ff.Recorder(tmp, True)
             send("lot", True)

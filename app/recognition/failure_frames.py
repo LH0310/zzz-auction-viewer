@@ -111,7 +111,8 @@ def reasons(phase, reader, out):
         yield "bid_grid" if phase == "bid" else "grid"
     if a.get("unverified_rare") or a.get("deferred_marks") or out.get("unpricedArt"):
         yield "unidentified"
-    if a.get("outline_conflict") or a.get("value_conflict") or a.get("clue_retry"):
+    if any(a.get(k) for k in ("outline_conflict","value_conflict","clue_retry",
+                              "rejectedAmounts","correctedAmounts","roleCorrection")):
         yield "clue_conflict"
     if phase in ("buy", "pub", "lot") and (
         not a.get("offers")
