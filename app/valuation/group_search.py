@@ -5,6 +5,7 @@ and contributes to every later group in which it occurs. Budget exhaustion
 is not a contradiction: the caller retains the spatial sampler.
 """
 
+from functools import lru_cache
 from random import Random
 
 import numpy as np
@@ -62,6 +63,41 @@ def domains(layout, tiles, counts, closed):
     return hidden, visible, marks, free
 
 
+def _tables(top, scale, fixed, pool, rate, cap, mu):
+    dp = [np.zeros(top + 1)]
+    dp[0][0] = 1.0
+    for domain in fixed:
+        checkpoint()
+        dp.append(extend(dp[-1], domain, rate, scale) / rate[domain].sum())
+    for _ in range(cap):
+        checkpoint()
+        dp.append(extend(dp[-1], pool, rate, scale) / mu)
+    return dp
+
+
+@lru_cache(maxsize=2)
+def _cached_tables(top, scale, fixed_ids, pool_ids, rate_bytes, cap, mu):
+    # Rebuild from immutable keys. Only completed, deterministic tables survive.
+    fixed = [np.frombuffer(ids, dtype=np.intp) for ids in fixed_ids]
+    pool = np.frombuffer(pool_ids, dtype=np.intp)
+    rate = np.frombuffer(rate_bytes, dtype=np.float64)
+    tables = _tables(top, scale, fixed, pool, rate, cap, mu)
+    for table in tables:
+        table.flags.writeable = False
+    return tuple(tables)
+
+
+def _residual_tables(top, scale, fixed, pool, rate, cap, mu):
+    # Two entries of at most 2 MiB each per process. Never cache sample rows.
+    checkpoint()
+    if (top + 1) * (1 + cap + len(fixed)) > 262144 or rate.dtype != np.float64:
+        return _tables(top, scale, fixed, pool, rate, cap, mu)
+    return _cached_tables(
+        top, scale, tuple(np.asarray(p, dtype=np.intp).tobytes() for p in fixed),
+        np.asarray(pool, dtype=np.intp).tobytes(), rate.tobytes(), cap, mu,
+    )
+
+
 def residual(scope, fixed, pool, rate, count, paid, rng, cap, exact=None):
     """Convolve mandatory slots, then Poisson extras. Draw conditional on
     the residual amount using the same tables in reverse."""
@@ -78,20 +114,15 @@ def residual(scope, fixed, pool, rate, count, paid, rng, cap, exact=None):
     top = min(60000, int(goals.max()) // scale)
     if top < 0 or (1 + cap + len(fixed)) * (top + 1) > 2500000:
         return
-    dp = [np.zeros(top + 1)]
-    dp[0][0] = 1.0
-    for domain in fixed:
-        checkpoint()
-        dp.append(extend(dp[-1], domain, rate, scale) / rate[domain].sum())
+    dp = _residual_tables(top, scale, fixed, pool, rate, cap, mu)
     weights = []
     for k in range(cap + 1):
         checkpoint()
-        if k:
-            dp.append(extend(dp[-1], pool, rate, scale) / mu)
+        table = dp[len(fixed) + k]
         diff = goals[count + k] - paid
         valid = (diff >= 0) & (diff <= top * scale) & (diff % scale == 0)
         weights.append(
-            np.where(valid, dp[-1][np.clip(diff // scale, 0, top)] * poisson(mu, k), 0)
+            np.where(valid, table[np.clip(diff // scale, 0, top)] * poisson(mu, k), 0)
         )
     if rng is None:
         return np.sum(weights, axis=0)
