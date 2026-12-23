@@ -269,16 +269,22 @@ class Bank:
         if (weights is None and hasattr(self, "layout") and self.room == WEALTHY.name
                 and not closed and tiles and not quality and len(facts) >= 2):
             plan = Plan(facts)
-            if (plan.scopes and any(scope.mean is not None for scope in plan.scopes)
+            from .group_search import cross_area
+            cross = (cross_area(plan)
+                     and not any(t.get("region") or t.get("topCell") is not None for t in tiles))
+            if cross or (plan.scopes and any(scope.mean is not None for scope in plan.scopes)
                     and not set(facts) - set(plan.prices) - set(range(8201,8207))):
                 from .service import supported
                 from .work import checkpoint
-                # A frozen group stream cannot consume ordered proposals.
-                # Keep the initial route selection and joint-search cases intact.
+                # With mostly unknown footprints, structural proposals must
+                # guess many memberships before seeing any price likelihood.
+                # Prefer the spatial prior on well-observed boards.
                 sig = getattr(self, "stream_signature", None)
-                grouped = (sig and len(sig) >= 2 and sig[0] in ("joint-groups", "E/joint-groups")
-                           and sig[1] is False and len(plan.category) >= 2 and len(facts) < 6
-                           and not any(t.get("region") for t in tiles))
+                frozen = (sig and len(sig) >= 2 and sig[0] in ("joint-groups", "E/joint-groups")
+                          and sig[1] is False)
+                first = cross and (frozen or sum(not t.get("w") for t in tiles) * 2 > len(tiles))
+                grouped = first or (frozen and len(plan.category) >= 2 and len(facts) < 6
+                                    and not any(t.get("region") for t in tiles))
                 primary = None
                 if not grouped:
                     primary = self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)
@@ -291,6 +297,9 @@ class Bank:
                 if supported(backup):
                     backup["layoutApproximation"] = True
                     return backup
+                if first:
+                    checkpoint()
+                    return self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)
                 return primary
         return self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)
 
@@ -340,7 +349,7 @@ class Bank:
             if not groups and self.room == WEALTHY.name and not closed and len(facts) == 6 and getattr(self.layout, "category_known", ()):
                 from .joint_search import propose
                 joint = propose(self.layout, tiles, plan, seed, samples)
-            if (not closed and len(facts)>=8 and self.room==WEALTHY.name
+            if (not groups and not closed and len(facts)>=8 and self.room==WEALTHY.name
                     and getattr(self,"integer_bid",False) and not quality):
                 from .integer_groups import proposal as integer_proposal
                 joint=integer_proposal(self.layout,tiles,plan)
