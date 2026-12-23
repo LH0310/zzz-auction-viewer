@@ -1167,6 +1167,11 @@ class Stream:
             # Do not change the fixed opening probe or peer-verification seeds.
             if seed != 259831 and not verified and routes.rejection_streak >= 4:
                 budget = recovery.choose(budget, routes.rejection_streak)
+                # A job carries its own immutable choice. Never switch modes
+                # under queued work, peer checks or an unrelated next card.
+                retry_bank = copy(work[2])
+                retry_bank.retry_memberships = True
+                work = (*work[:2], retry_bank, *work[3:])
             future = pool.submit(timed_sample, work, seed, budget)
             pending[future] = budget, time.perf_counter(), generation
             return future

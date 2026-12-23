@@ -46,7 +46,8 @@ class Scope:
 
 
 class Plan:
-    def __init__(self, facts):
+    def __init__(self, facts, *, retry_memberships=False):
+        self.retry_memberships = retry_memberships
         self.facts = dict(sorted(facts.items()))
         specs = defaultdict(dict)
         self.prices = []
@@ -211,10 +212,12 @@ class Plan:
         valid = self.likelihood(bank, final=False) > 0
         # Price assignments preserve the footprint. Discard impossible
         # maximum-area owners before spending any budget on memberships.
+        bounded_area = False
         if self.category:
             from .bank import matches_top_cell
             for tile in tiles:
                 if "a" in tile.get("topAxes", "") and "topCell" in tile:
+                    bounded_area = True
                     valid &= matches_top_cell(bank, at, tile["topCell"], None, "a")
         weights[~valid] = 0
         if not weights.any():
@@ -256,7 +259,11 @@ class Plan:
                 # Failure to fit that working set consumes no random draws.
                 signed = scope.axis == 3 and scope.mean and not prepaid and len(ids) <= 12 * 896
                 answer = None
-                if (sampled and step and step == len(order)-1
+                # Preserve successful unmarked proposals. Select the smaller
+                # lattice only for a known spatial bottleneck or after a
+                # measured dry run on this exact streaming request.
+                if ((bounded_area or self.retry_memberships) and sampled
+                        and step and step == len(order)-1
                         and all(s.axis == 2 for s in order[:step])):
                     answer = conditioned_memberships(scope, slots, ids, at, assigned, weights, rng, seed)
                 elif signed:

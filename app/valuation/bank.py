@@ -334,7 +334,7 @@ class Bank:
             physical = confirmed is not None or not closed
             proposal = {"confirmed": bool(confirmed), "quality": quality, "physical": physical}
             cache = getattr(self, "proposal_cache", None)
-            plan = Plan(facts)
+            plan = Plan(facts, retry_memberships=getattr(self, "retry_memberships", False))
             joint = None
             method = "joint-catalogue"
             if not groups and self.room == WEALTHY.name and not closed and len(facts) == 6 and getattr(self.layout, "category_known", ()):
