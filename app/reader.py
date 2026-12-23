@@ -1,6 +1,7 @@
 """Local-only display advice. Image archives are opt-in."""
 from profile_mode import ART
 import os,time,re
+from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter, thread_time
 os.environ.setdefault('OMP_NUM_THREADS','1')
 os.environ.setdefault('OPENBLAS_NUM_THREADS','1')
@@ -69,6 +70,9 @@ def retain_tile_order(previous, tiles):
     return tiles
 
 
+_free_worker=ThreadPoolExecutor(max_workers=1,thread_name_prefix="free-clue")
+
+
 class Reader:
  def __init__(self):
     self.stream=None
@@ -83,6 +87,8 @@ class Reader:
  def reset(self):
     if self.stream:self.stream.reset()
     self._clear_grid()
+    if getattr(self,"free_job",None):self.free_job[1].cancel()
+    self.free_job=None
     self.refresh_pending=False
     self.venue=None;self.venue_loader=None;self.venue_vote=None
     self.rules=PUBLIC;self.bank=Bank();self.position_model=None
@@ -351,7 +357,7 @@ class Reader:
         self.phase_base=self.identity.apply(self.skill.confirmed if self.hero==2 else self.generic.confirmed)[0]
         self.clue=None;self.category_votes=None;self.top_pending=None
     offers=self.audit.get('offers',[])
-    if self.hero==11 and epoch==('buy',1):
+    if self.hero in (7,11) and epoch==('buy',1):
         offers=self.book.active_purchase(offers)
     for card in offers:
         k=card.get('id')
@@ -1521,6 +1527,43 @@ class Reader:
     if v is not None:label+=' '+fact_value(k,v)
     return out('read',label,self.issue or '正在核对格盘和估值',**info)
 
+ def free_view(self,r,rows,fee):
+    from game_rules import VENUES
+    from decision.menu import free_scenarios
+    from valuation.service import Evidence
+    hint=information_hint(rows,0,self.facts,self.skill.closed,
+                          {k for _,_,k in self.book.entries},self.current)
+    if not hint:return wait('正在核对免费卡名')
+    view=dict(hint,mode='read',phase='buy',round=r,informationOnly=True,
+              receipts=self.book.labels(txt,fact_value))
+    if self.grid_disputed or self.issue or self.audit.get("value_conflict"):
+        return wait('复核免费线索和格盘')
+    if fee is None:
+        return view
+    rooms=(self.venue,) if self.venue else tuple(VENUES)
+    evidence=Evidence.capture("",self.current,self.facts,(0,0.))
+    key=(evidence,tuple(rows),r,self.reach,fee,rooms)
+    if not self.free_job or self.free_job[0]!=key:
+        if self.free_job:self.free_job[1].cancel()
+        self.free_job=(key,_free_worker.submit(free_scenarios,*key))
+    job=self.free_job[1]
+    if not job.done():
+        return out('read','免费选购 · 正在试算','按场次分别计算线索收益',phase='buy',round=r)
+    if job.exception() is not None:
+        self.audit['freeError']=type(job.exception()).__name__
+        return view
+    results=job.result()
+    if not results:return view
+    lines=[]
+    for room in rooms:
+        result=results.get(room)
+        slot=result and result['slot']
+        pick=f"第{slot}张" if slot else "未定" if result else "待核"
+        lines.append(room[:2]+" "+pick)
+    view.pop('slot',None)
+    view.update(title='免费选购 · 分场初算',reason='  '.join(lines),freeScenarios=results)
+    return view
+
  def history_view(self,im):
     self.lastkey=None
     self.final_snapshot=self.final_grid=self.bid_proof=None
@@ -1751,6 +1794,13 @@ class Reader:
     if phase=='buy':
         shown=[c for k,c,g in rows if c and not g]
         stable=self.confirm(('buy',r,tuple(rows)))
+        if self.audit.get('freeSlots') and (not self.room or any(g for _,_,g in rows)):
+            self.venue_vote=None
+            if not stable:return wait('正在复读免费选购状态')
+            # The free menu has no venue marker. Never train or price bids
+            # against an assumed room. Keep the original slots after a reveal.
+            self.lastRound=r
+            return self.free_view(r,rows,current_fee)
         if len(shown)>=2 and len(set(shown))==1:
             pending=self.check_venue('buy',shown[0])
             if pending:return pending
@@ -1844,7 +1894,7 @@ class Reader:
                 caps=dict(zip(active[1],quick['caps']))
                 quick=dict(quick,caps=[caps.get(k) for k,_,_ in rows])
             gains=[(v-price,-i) for i,(v,(_,price,_)) in enumerate(zip(quick['caps'],rows),1)
-                   if v is not None and price]
+                   if v is not None and price is not None]
             hint='按卡片顺序 · 仍在复核'
             if phase=='buy' and len(gains)==len(active[1]) and gains:
                 gain,neg_slot=max(gains)

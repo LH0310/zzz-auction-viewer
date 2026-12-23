@@ -176,7 +176,7 @@ def priority_card(menu, aggregate, fees):
         return None
     stats=[]
     for k,fee in zip(menu[1],fees):
-        if not fee or k not in aggregate:return None
+        if fee is None or k not in aggregate:return None
         values=aggregate[k][3]
         if len(values)<3:return None
         mean,se=estimate_deltas(values)

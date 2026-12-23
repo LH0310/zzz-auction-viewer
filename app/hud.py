@@ -437,6 +437,14 @@ class HUD(Paint):
         rc=x.get('receipt') or {}
         mode=x.get('mode');title=x.get('title') or '正在启动'
         reason=x.get('reason') or ''
+        if x.get('freeScenarios'):
+            self.txt(17,53,'免费选购 · 分场初算',16,YELLOW,'bold',282)
+            for i,(room,result) in enumerate(x['freeScenarios'].items()):
+                slot=result['slot']
+                label=f"第{slot}张" if slot else '未定'
+                self.txt(18+98*i,82,room,13,ASH,'bold',94)
+                self.txt(18+98*i,106,label,18,WHITE,'bold',94)
+            return
         if x.get('quickQuote'):
             for i,value in enumerate(x['quickQuote']['caps']):
                 center=59+i*99

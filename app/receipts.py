@@ -38,7 +38,7 @@ class Receipts:
         if not seen:self.gap=True
         if phase!='pub' and len(offers)==3:
             for i,c in enumerate(offers):
-                if c['id'] and not c['given'] and c.get('price'):
+                if c['id'] and not c['given'] and c.get('price') is not None:
                     self.previous[phase,r,i]=c['id']
         self.current=seen
 

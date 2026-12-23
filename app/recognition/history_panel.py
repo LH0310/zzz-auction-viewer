@@ -63,6 +63,10 @@ def identify(text):
 def agent_row(text):
     # Agent portrait rows lack the source prefix. Require the full category
     # name and an exact answer, then independently check the suffix crop.
+    # The red Z is often read as 乙. Only accept the exact skill sentence.
+    z = re.fullmatch(r"所有[Z乙]级藏品的数量为(0|[1-9][0-9]{0,2})件[。.]?", text)
+    if z and int(z[1]) <= 120:
+        return ("z_count", 8206, int(z[1]))
     price = re.fullmatch(r"随机1件占格最多藏品的价值为([1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*)[。.]?", text)
     if price:
         amount = int(price[1].replace(",", ""))
@@ -96,6 +100,8 @@ def parse(whole, detail):
         # Body crop starts partway through the source-less row. A truncated
         # number or a different category must not count as a second reading.
         suffix = detail_text.rstrip("。.")
+        if agent[0] == "z_count":
+            return agent if suffix == f"品的数量为{agent[2]}件" or agent_row(detail_text) == agent else None
         if "藏品的" in suffix and line.rstrip("。.").endswith(suffix):
             return agent
         return None
@@ -200,6 +206,12 @@ def scan(im, read, *, newest=False, known=None, indexed=False):
                 if entry[0] == "role":
                     # A retry may not overwrite an explicit source label.
                     if full[1] >= .79 and not line.startswith("个人线索选购阶段"):
+                        entry = None
+                elif entry[0] == "z_count":
+                    # A retry can recover a lost digit, never replace another answer.
+                    if ((full[1] >= .79 and (source or agent_row(line) not in (None, entry)))
+                            or (body[1] >= .79 and re.search(r"数量为[0-9]+件", body[0])
+                                and not parse(alt, body))):
                         entry = None
                 elif entry[0] in ("count","outline","graded","listed","largest_price"):
                     prior_agent = agent_row(line)
@@ -375,8 +387,12 @@ class History:
         # Never invent a round, opponent, item, fee, or award from list order.
         read_count = len(entries)
         occurrences = Counter(entries)
-        entries = {x for x in entries if x[0] != "largest_price" or reader.hero == 4}
+        entries = {x for x in entries if (x[0] != "largest_price" or reader.hero == 4)
+                   and (x[0] != "z_count" or reader.hero == 10)}
         counts = Counter(k for src, k, amount in entries if amount is not None)
+        # The same exact Z count can appear both as a skill and as a purchase.
+        if any(src == "z_count" for src, _, _ in entries):
+            counts[8206] = len({v for _, k, v in entries if k == 8206})
         current = {x for x in entries if x[2] is None or counts[x[1]] == 1}
         stable = current & self.previous
         self.previous = current
@@ -464,5 +480,5 @@ class History:
         skills = [f"技能 · {c} {n} 件" for c,n in sorted(self.counts.items())]
         skills.extend("技能 · "+c+"轮廓" for c in sorted(self.outlines))
         skills.extend("技能 · "+c+"品质与品类" for c in sorted(self.graded))
-        return skills + [("技能 · " if p == "largest_price" else "记录 · ")+name(k)+(" "+format_value(k,v) if v is not None else "")
+        return skills + [("技能 · " if p in ("largest_price", "z_count") else "记录 · ")+name(k)+(" "+format_value(k,v) if v is not None else "")
                 for p,k,v in sorted(self.confirmed) if (p,k) not in acquired]

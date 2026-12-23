@@ -36,7 +36,7 @@ def quote_ids(phase, rows, tiles=()):
         return tuple(k for k, _, given in rows if not given)
     ids = tuple(k for k, _, _ in rows)
     if (phase != "buy" or len(ids) != 3 or len(set(ids)) != 3
-            or any(k not in CARDS or given or not fee or fee <= 0 or fee % 100
+            or any(k not in CARDS or given or fee is None or fee < 0 or fee % 100
                    for k, fee, given in rows)):
         return ids
     draws = {k: (fee, CARDS[k]["f"], CARDS[k]["args"][1], set(reveal_fields(k)))
@@ -137,7 +137,7 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
                 why = "未测出稳定的额外竞拍收益"
         if precision and precision.get("sameGrade"):
             hint = "品质已推得 " + precision["sameGrade"]
-        if not price or price % 100:
+        if price is None or (price == 0 and phase != "buy") or price % 100:
             missing.append(str(j + 1) + " 价格")
             price = None
         picks.append(
@@ -146,7 +146,7 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
                 name=txt(k),
                 fee=price,
                 budget=None if why == SPARSE_QUOTE else budget,
-                gain=budget - price if price and why != SPARSE_QUOTE else None,
+                gain=budget - price if price is not None and why != SPARSE_QUOTE else None,
                 why=why,
                 precision=precision,
                 priceLabel=hint,
@@ -206,7 +206,8 @@ def information_hint(rows, price, facts, closed, received, tiles=()):
     from game_rules import CARDS, GRADES, reveal_fields
 
     if (len(rows) != 3 or len({k for k, _, _ in rows}) != 3
-            or any(k not in CARDS or fee != price or given for k, fee, given in rows)):
+            or any(k not in CARDS or (given and price != 0)
+                   or (not given and fee != price) for k, fee, given in rows)):
         return {}
 
     active = quote_ids("buy", rows, tiles)
@@ -260,13 +261,18 @@ def information_hint(rows, price, facts, closed, received, tiles=()):
         return 40, "补充未知信息"
 
     picks, scores = [], []
-    for j, (k, fee, _) in enumerate(rows, 1):
+    for j, (k, fee, given) in enumerate(rows, 1):
+        if given:
+            scores.append(-1)
+            picks.append(dict(slot=j, name=txt(k), fee=None, priceLabel="已购",
+                              purchased=True, dominated=True, gain=None, budget=None, why="已获得"))
+            continue
         score, why = rank(k)
         scores.append(score)
         picks.append(dict(slot=j, name=txt(k), fee=fee, priceLabel="收益未定",
                           gain=None, budget=None, why=why))
     best = picks[scores.index(max(scores))]
-    if not max(scores):
+    if max(scores) <= 0:
         return dict(cards=picks, title="建议跳过本轮", reason="三张卡均无新增信息")
     return dict(cards=picks, slot=best["slot"], title=f"选卡参考 · 第 {best['slot']} 张",
                 reason=best["name"]+" · "+best["why"]+" · 收益未定")
@@ -436,3 +442,27 @@ class MenuAdvice:
             view.update(mode="read",title="暂观望" if enough else "正在复核线索",
                         reason=f"第 {best['slot']} 张 · 暂估净增 {best['gain']:+,} 币")
         return view
+
+
+def free_scenarios(evidence, rows, rd, reach, spent, rooms):
+    """Keep each room's samples, opponent prior and quotes completely local."""
+    from game_rules import VENUES
+    from valuation.bank import Bank
+    from valuation.service import supported
+    from decision.opponents import Ledger
+    results = {}
+    for room in rooms:
+        bank = Bank(room=room)
+        post = evidence.estimate(bank, (), Ledger(VENUES[room]).before(''), recover=False)
+        if not supported(post):
+            continue
+        remaining = [(i, row) for i, row in enumerate(rows, 1) if not row[2]]
+        view = choose(bank, post, "buy", rd, [row for _, row in remaining], reach, spent)
+        if view.get("partial"):
+            continue
+        gains = {i: c["gain"] for (i, _), c in zip(remaining, view["cards"])
+                 if c.get("gain") is not None}
+        if gains:
+            best = max(gains, key=gains.get)
+            results[room] = dict(slot=best if gains[best] > 0 else None, gains=gains)
+    return results

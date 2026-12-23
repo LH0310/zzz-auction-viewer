@@ -336,6 +336,17 @@ def observe(im, phase, hero, read, mark, facts, audit):
             offers[missing]["id"]=card_id
             audit["private_title_retry"]=missing+1
     title = skill(skill_word[0]) if skill_word[1] >= 0.6 else None
+    # The tiny zero next to the coin reads as punctuation. Require the
+    # independent 免费 button in each available slot, never a missing price.
+    opening = check_buy and bought[1] >= .85 and re.fullmatch(r"本轮已购0/3", bought[0])
+    if (phase == "buy" and ((hero or title) == 7 or (not hero and not title and opening)) and price_slots
+            and all(offers[i]["price"] is None for i in price_slots)):
+        labels = read(im, [(727,174+96*i,772,195+96*i) for i in price_slots])
+        if all(s.strip() == "免费" and q >= .75 for s, q in labels):
+            for i in price_slots:
+                offers[i]["price"] = 0
+            if not hero:title = 7
+            audit["freeSlots"] = [i+1 for i in price_slots]
     return Menu(offers, paid_word, bought, title, [top[1] for top in tops])
 
 
