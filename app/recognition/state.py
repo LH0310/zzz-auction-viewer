@@ -77,6 +77,7 @@ class BoardState:
         self.glyphs = Observations(horizon=6)
         self.objects = {}
         self.footprints = {}
+        self.unexplained = set()
 
     def constrain(self, marks, key, tracker, now, audit, closed="", pictures=()):
         """Keep what was revealed separate from the rectangle used to draw it.
@@ -110,6 +111,27 @@ class BoardState:
         tracker.revised_points = corrections
         if corrections:
             audit["revised_points"] = sorted(corrections)
+        # A point-only receipt cannot add a blank single-cell rectangle.
+        # Portrait graphics can resemble one for dozens of consecutive
+        # frames. Repeating that same detector result is not independent
+        # boundary evidence. Allow an actual solid border, an independently
+        # verified picture, or any earlier confirmed footprint through.
+        # Reconsider deferred cells on every scan, including later reveals.
+        if marker_only or self.unexplained:
+            deferred = set()
+            for t in marks:
+                pos = t["x"], t["y"]
+                if (pos in prior or pos in protected or pos in solid or "s" in fields
+                        or t.get("w") != 1 or t.get("h") != 1 or t.get("region")
+                        or t.get("q") or t.get("c") or "itemId" in t):
+                    self.unexplained.discard(pos)
+                elif marker_only or pos in self.unexplained:
+                    # A phase change alone cannot establish an outline.
+                    self.unexplained.add(pos)
+                    deferred.add(pos)
+            if deferred:
+                audit["unexplainedSingles"] = sorted(deferred)
+                marks = [t for t in marks if (t["x"], t["y"]) not in deferred]
         observed = []
         for t in marks:
             if t.get("w") != 1 or t.get("h") != 1 or t.get("region") or "itemId" in t:

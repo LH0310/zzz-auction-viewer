@@ -30,6 +30,43 @@ SIZE = 896
 SEEDS = count(3000001, 7919)
 
 
+class BatchRecovery:
+    """Explore other full budgets after a dry run, without changing admission.
+
+    The larger problem can exceed the exact membership workspace, while
+    a smaller one can lack layouts. Keep fresh seeds at both resolutions.
+    This state belongs to one request and never crosses an evidence change.
+    """
+    def __init__(self, base):
+        self.base = base
+        self.trials = 0
+        self.budgets = Counter()
+
+    def choose(self, current, streak):
+        if streak < 4:
+            return current
+        high = max(4 * SIZE, current)
+        choices = (high, max(SIZE, high//2), self.base, SIZE)
+        budget = choices[self.trials % len(choices)]
+        self.trials += 1
+        self.budgets[budget] += 1
+        return budget
+
+
+def sampling_warning(info, stats):
+    """Label a weak bid preview while independent evidence is still missing."""
+    progress = info.get("progress") or {}
+    n = progress.get("batches", 0)
+    if n >= 4 and (progress.get("maxBatchShare") or 0) > .65:
+        return "单批权重过高，报价暂估"
+    if (not n and stats.get("completed", 0) >= 6 and not stats.get("selectedMerged")
+            and stats.get("rejected", 0) >= 5):
+        return "新样本不足，仍为初估"
+    if (n and not progress.get("stable") and stats.get("rejectionStreak",0) >= 6
+            and (info.get("ess", 100) < 32 or info.get("layouts", 100) < 12)):
+        return "可用布局不足，报价暂估"
+
+
 def stream_budget(evidence, room=None):
     """Dense boards with two grade counts and overlapping means lose most layouts."""
     # A fully outlined C/B prefix plus a hidden category mean can leave
@@ -301,6 +338,10 @@ def sample(job, seed, size, timing=None, *, compact=False):
             timing["candidates"]=len(p["v"])
         if menu == "first" and supported(p):
             return p
+        if timing is not None and p and not supported(p):
+            timing["lowSupport"] = 1
+            timing["lowEss"] = int(p.get("ess",0) < 10)
+            timing["lowLayouts"] = int(p.get("layouts",100) < 5)
         if not supported(p) or p.get("cellPrice") or ("source" not in p and p.get("solver") != "empirical"):
             return None
         checkpoint()
@@ -788,6 +829,7 @@ def cost_report(costs, merged_cpu, routes, running):
     out.update(gpuWeightCalls=costs["gpuWeightCalls"], nativeBatches=costs["nativeBatches"],
                inFlight=running, carriedJobs=costs["carriedJobs"], carriedQuotes=costs["carriedQuotes"], fastJobs=costs["fastJobs"],
                selectedCpuMs=round(merged_cpu[routes.selected]*1000, 2))
+    out.update(lowEss=costs["lowEss"], lowLayouts=costs["lowLayouts"])
     return out
 
 
@@ -1103,7 +1145,7 @@ class Stream:
                 and self.peer and self.peer_enabled and remote.total() and self.target>=capacity):
                 return capacity+2
             return capacity
-        def submit(work, seed, budget):
+        def submit(work, seed, budget, *, verified=False):
             nonlocal pair_count, split_count
             if sig and menu and capacity > 1:
                 if (not pair and not pair_count and capacity>=4
@@ -1122,6 +1164,9 @@ class Stream:
                     pair.extend(menu_pair(menu, priority if pair_count % 2 == 0 else None, split))
                     pair_count += 1
                 work = work[:-1] + (pair.popleft(),)
+            # Do not change the fixed opening probe or peer-verification seeds.
+            if seed != 259831 and not verified and routes.rejection_streak >= 4:
+                budget = recovery.choose(budget, routes.rejection_streak)
             future = pool.submit(timed_sample, work, seed, budget)
             pending[future] = budget, time.perf_counter(), generation
             return future
@@ -1207,6 +1252,7 @@ class Stream:
                     replay = deque(maxlen=10)
                     checking = set()
                     base_size = stream_budget(evidence, bank.room)
+                    recovery = BatchRecovery(base_size)
                     size = base_size if sig or first else max(3584, base_size)
                 if sig is None and self.latest and self.latest[0] == generation:
                     self.wake.wait(0.1)
@@ -1272,7 +1318,7 @@ class Stream:
                         continue
                     if replay:
                         seed = replay.popleft()
-                        checking.add(submit(job, seed, first_budget(evidence, bank.room, seed)))
+                        checking.add(submit(job, seed, first_budget(evidence, bank.room, seed), verified=True))
                         continue
                     seed = next(SEEDS)
                     submit(job, seed, size)
@@ -1318,7 +1364,7 @@ class Stream:
                         self.latest = generation, result
                         break
                     if not result:
-                        routes.reject("no_supported_result")
+                        routes.reject("insufficient_support" if timing.get("lowSupport") else "no_supported_result")
                         failures += 1
                         if failures >= min(self.workers,8) and not mix.count:
                             size = max(size, 3584)
@@ -1406,7 +1452,7 @@ class Stream:
                                 schedule=mode,
                                 profile=self.schedule,
                                 peer=peer_stats(),costs=cost_report(costs, merged_cpu, routes, len(pending)),
-                                completed=completed_count,batchBudget=size,
+                                completed=completed_count,batchBudget=size,recoveryBudgets=dict(recovery.budgets),
                                 priorityCard=priority,splitPairs=split_count,
                                 retired=retired,
                                 **rates(costs,merged_cpu,routes,now-started), **routes.report(),
@@ -1427,7 +1473,7 @@ class Stream:
                     self.stats = generation, dict(epoch=generation, stage="first", workers=capacity,
                         schedule=mode, profile=self.schedule, completed=completed_count,
                         peer=dict(peer_stats(), completed=peer_done, supported=peer_hits),
-                        elapsedMs=round(1000*(now-started)), batchBudget=size,
+                        elapsedMs=round(1000*(now-started)), batchBudget=size,recoveryBudgets=dict(recovery.budgets),
                         inFlight=len(pending), rejected=failures,
                         costs=cost_report(costs,merged_cpu,routes,len(pending)),
                         meanJobMs=round(1000*elapsed/completed_count) if completed_count else None,
@@ -1437,7 +1483,7 @@ class Stream:
                     # Even an epoch with no publication must be observable.
                     self.stats=generation,dict(epoch=generation,workers=capacity,schedule=mode,profile=self.schedule,
                         peer=peer_stats(),costs=cost_report(costs, merged_cpu, routes, len(pending)),
-                        completed=completed_count,batchBudget=size,retired=retired,priorityCard=priority,splitPairs=split_count,
+                        completed=completed_count,batchBudget=size,recoveryBudgets=dict(recovery.budgets),retired=retired,priorityCard=priority,splitPairs=split_count,
                         elapsedMs=round(1000*(now-started)),
                         meanJobMs=round(1000*elapsed/max(1,completed_count)),
                         **rates(costs,merged_cpu,routes,now-started), **routes.report())

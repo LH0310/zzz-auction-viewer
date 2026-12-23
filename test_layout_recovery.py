@@ -283,7 +283,80 @@ def test_exact_count_markers():
         assert [c.kwargs["n"] for c in solver.call_args_list]==[224,896]
 
 
+
+def test_full_grade_markers():
+    # The fourth-round skill supplied all visible dots. Neither the
+    # settlement nor the complete item identities enter this regression.
+    from game_rules import CATS, GRADES
+
+    marks = [
+        {'x': 4, 'y': 0, 'q': 'S', 'c': '收藏纪念'},
+        {'x': 10, 'y': 0, 'q': 'A', 'c': '战术装备'},
+        {'x': 8, 'y': 2, 'q': 'A', 'c': '收藏纪念'},
+        {'x': 8, 'y': 4, 'q': 'S', 'c': '日用服饰'},
+        {'x': 11, 'y': 4, 'q': 'S', 'c': '日用服饰'},
+        {'x': 0, 'y': 2, 'q': 'B'},
+        {'x': 2, 'y': 6, 'q': 'S'},
+        {'x': 8, 'y': 7, 'q': 'S'},
+        {'x': 1, 'y': 0, 'q': 'B'},
+        {'x': 7, 'y': 0, 'q': 'A'},
+        {'x': 11, 'y': 0, 'q': 'C'},
+        {'x': 0, 'y': 1, 'q': 'A'},
+        {'x': 7, 'y': 2, 'q': 'A'},
+        {'x': 10, 'y': 2, 'q': 'S'},
+        {'x': 11, 'y': 2, 'q': 'S', 'c': '日用服饰'},
+        {'x': 0, 'y': 3, 'q': 'A'},
+        {'x': 2, 'y': 3, 'q': 'A'},
+        {'x': 3, 'y': 3, 'q': 'B'},
+        {'x': 10, 'y': 3, 'q': 'C'},
+        {'x': 4, 'y': 4, 'q': 'A'},
+        {'x': 5, 'y': 4, 'q': 'A'},
+        {'x': 2, 'y': 5, 'q': 'A'},
+        {'x': 3, 'y': 5, 'q': 'A'},
+        {'x': 0, 'y': 6, 'q': 'A'},
+        {'x': 5, 'y': 6, 'q': 'C'},
+        {'x': 11, 'y': 6, 'q': 'A', 'c': '日用服饰'},
+        {'x': 10, 'y': 7, 'q': 'S'},
+        {'x': 5, 'y': 8, 'q': 'S'},
+        {'x': 7, 'y': 8, 'q': 'A', 'c': '日用服饰'},
+        {'x': 0, 'y': 9, 'q': 'B'},
+        {'x': 2, 'y': 9, 'q': 'A'},
+        {'x': 3, 'y': 9, 'q': 'A'},
+        {'x': 0, 'y': 0, 'q': 'A', 'c': '珠宝饰品'},
+    ]
+    facts = {8201:33,8202:3,8102:14,8518:631666.67,8401:145000}
+    bank = Bank(room=ROOM)
+    e = Evidence.capture("", marks, facts, (0,0.), confirmed=False)
+    for seed in (3000001,3007920):
+        post = e.estimate(bank, [], None, 896, seed=seed, recover=False)
+        assert supported(post) and packed(post)
+        live = post["w"] > 0
+        src = post["source"]
+        assert np.all((src.v[live]>0).sum(1) == 33)
+        for key, value in facts.items():
+            if key == 8401:
+                assert ((src.v[live]==145000) & (src.q[live]==4)).any(1).all()
+            else:
+                assert np.allclose(src.signal(key)[live], value, atol=.005, rtol=0)
+        # Confirm the category even where a marked dot is not the origin.
+        wh = np.array([t[2:4] for t in ITEMS])[src.ids[live]]
+        at = post["at"][live].astype(int)
+        for mark in marks:
+            dx,dy = mark["x"] - at%12, mark["y"] - at//12
+            hit = (dx>=0)&(dy>=0)&(dx<wh[:,:,0])&(dy<wh[:,:,1])
+            assert (hit.sum(1)==1).all()
+            assert (src.q[live][hit] == GRADES.index(mark["q"])+1).all()
+            if mark.get("c"):
+                assert (src.c[live][hit] == CATS.index(mark["c"])+1).all()
+
+    del facts[8201]
+    with patch("valuation.spatial._marked_paths",side_effect=AssertionError("unverified dots")):
+        Evidence.capture("",marks,facts,(0,0.),confirmed=False).estimate(
+            bank,[],None,224,recover=False)
+
+
 if __name__ == "__main__":
+    test_full_grade_markers()
     test_exact_count_markers()
     test_sparse_marker()
     test_exhaustion_does_not_spin()

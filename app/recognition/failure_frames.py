@@ -106,6 +106,7 @@ def reasons(phase, reader, out):
         a.get("unstable_grid")
         or a.get("disputed_rare")
         or a.get("seam_gaps")
+        or a.get("unexplainedSingles")
         or a.get("colour_gaps")
     ):
         yield "bid_grid" if phase == "bid" else "grid"

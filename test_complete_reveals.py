@@ -177,7 +177,30 @@ def test_unmatched_public_picture():
     assert not read()[0].explicit
 
 
+def test_category_picture_receipt():
+    r = Reader()
+    r.hero, r.room, r.phase, r.lastRound = 9, True, "bid", 4
+    cat = "收藏纪念"
+    r.tiles = [dict(x=7,y=2,q="S",c=cat,w=3,h=4,itemId=17),
+               dict(x=2,y=5,q="A",c=cat,w=1,h=2,itemId=58),
+               dict(x=3,y=3,q="S",c=cat,w=4,h=3),
+               dict(x=11,y=2,q="B",c="工业物资")]
+    key = ("buy",3,5004)
+    r.book.entries[key] = dict(id=5004,source="buy",round=3,slot=1,
+                               pictureCategory=cat,marks=r.tiles[2:3])
+    r.p = dict(q=[1,2,3,4],completeCategories=[cat])
+    r.feedback.observe(r,r.p.copy(),str)
+    row = r.feedback.rows[key]
+    assert row["partial"] and len(row["matches"])==3 and "图鉴 2/3" in row["detail"]
+    r.tiles[2]["itemId"] = 5
+    r.feedback.observe(r,r.p.copy(),str)
+    row = r.feedback.rows[key]
+    assert row["applied"] and not row["partial"] and "图鉴 3/3" in row["detail"]
+    assert all(cat in label for label in row["matches"])
+
+
 if __name__ == "__main__":
+    test_category_picture_receipt()
     test_unmatched_public_picture()
     test_reveals()
     test_progressive_receipt()

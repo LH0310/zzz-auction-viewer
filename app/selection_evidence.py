@@ -342,6 +342,41 @@ class CompleteReveals:
         self.pending = {}
         self.proved = {}
         self.last = None
+        self.skill_grade_group = ()
+        self.skill_grade_votes = 0
+        self.skill_grade_raw = None
+
+    def all_grade_count(self, reader, tiles, raw, clean):
+        """Count one item per marker only after the entire skill reveal is certified."""
+        audit = reader.audit
+        rd = audit.get("round") or reader.lastRound
+        active = reader.hero == 8 and rd == 4 and reader.role_evidence.all_grades
+        if not active:
+            self.skill_grade_group = ()
+            self.skill_grade_votes = 0
+            return
+        group = self.group(1002, tiles)
+        if group != self.skill_grade_group:
+            self.skill_grade_group = group
+            self.skill_grade_votes = 0
+        if not group:
+            return
+        if raw is not None and raw is not self.skill_grade_raw:
+            self.skill_grade_raw = raw
+            seen = self.group(1002, raw)
+            if clean and audit.get("gradeCoverage") and group == seen:
+                self.skill_grade_votes = min(3, self.skill_grade_votes + 1)
+            elif self.skill_grade_votes < 3 or (clean and set(seen) - set(group)):
+                self.skill_grade_votes = 0
+        if self.skill_grade_votes >= 3:
+            # Retain a previously proved observation when an overlay hides
+            # the same markers. A changed board must be verified from scratch.
+            for i, grade in enumerate(GRADES):
+                count = reader.facts.get(8202+i)
+                if count is not None and count != sum(t["q"] == grade for t in tiles):
+                    return
+            audit["allGradeCount"] = len(group)
+            return len(group)
 
     @staticmethod
     def group(key, tiles):
@@ -509,11 +544,14 @@ def apply_reveals(reader, tiles, reveal):
     if ("pub", 1, 5004) in entries and reader.hero == 11:
         picture_scope(reader, tiles, raw, entries["pub", 1, 5004], clean)
     tracker.observe(entries, tiles, raw, clean, getattr(reader, "identity", None))
+    skill_count = tracker.all_grade_count(reader, tiles, raw, clean)
     if clean:
         # Whole-quality points alone cannot distinguish a missed point
         # from an absent grade. Require an independent total or full geometry.
         verified = reader.facts.get(8201) == len(tiles) or 1001 in tracker.proved
         counts = tracker.counts(verified)
+        if skill_count is not None:
+            counts.setdefault(8201,skill_count)
         for k, source in list(reader.received.items()):
             if source[0] == "outline" and counts.get(k) != reader.facts.get(k):
                 reader.received.pop(k)

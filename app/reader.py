@@ -1688,7 +1688,9 @@ class Reader:
         self.done=True;return out('done','轮次已重置','为避免跨局沿用，已停止共享。')
     self.reset_vote=None
     if self.collection.conflict:return out('stop','场次冲突','仅保留日志')
-    menu=cards.observe(im,phase,self.hero,self.ocr,mark,self.facts,self.audit)
+    # A portrait does not prove that the round-four reveal actually fired.
+    verify_skill=self.hero==8 and r==4 and phase=='buy' and not self.role_evidence.all_grades
+    menu=cards.observe(im,phase,None if verify_skill else self.hero,self.ocr,mark,self.facts,self.audit)
     if menu is None:
         self.venue_vote=None
         # The result text sometimes fades before the board stops flashing.
@@ -1734,7 +1736,12 @@ class Reader:
     self.audit['opponent_skills']=self.rivals
     self.observe_rush(im,r)
     self.audit.update(skill=title,portrait=face,portrait_score=confidence)
-    self.prepare(im,r,title or (face if confidence>.82 else None))
+    observed_role=self.role_evidence.local_portrait(im,portraits[0],self.audit)
+    if observed_role==8:self.audit['portrait']=8
+    if title==8 and r==4 and phase=='buy':self.role_evidence.all_grades=True
+    self.prepare(im,r,title or observed_role)
+    if self.hero==8 and r==4 and phase=='buy':
+        self.role_evidence.grade_frame(im,self.audit.get("candidate_grid"),self.audit)
     if self.late_picture and phase=='buy':
         before=self.late_picture[4]
         added=[t for t in self.audit.get('candidate_grid',[]) if t.get('q') and t.get('w')
@@ -1970,4 +1977,9 @@ class Reader:
         note=f'{a["seat"]}P{tag} {a["delta"]/10000:+.1f}万'+(f' · {edge["price"]/10000:g}万被跟 {edge["follow"]:.0%}' if edge else '')
     if info.get("positionCalibration"):
         note=f'位置校准后 {decision["mean"]/10000:.1f}万'+(' · '+note if note else '')
+    from box_stream import sampling_warning
+    warning=sampling_warning(info,getattr(self,"audit",{}).get("sampling") or {})
+    if warning:
+        info["samplingWarning"]=warning
+        note=warning+" · "+note
     return out("read","最高出价 "+coins(cap) if cap else ("建议停手" if edge else "低于起拍价"),note,cap=cap,**info)

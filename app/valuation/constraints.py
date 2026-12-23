@@ -209,6 +209,13 @@ class Plan:
         if not self.scopes:
             return bank, "layout"
         valid = self.likelihood(bank, final=False) > 0
+        # Price assignments preserve the footprint. Discard impossible
+        # maximum-area owners before spending any budget on memberships.
+        if self.category:
+            from .bank import matches_top_cell
+            for tile in tiles:
+                if "a" in tile.get("topAxes", "") and "topCell" in tile:
+                    valid &= matches_top_cell(bank, at, tile["topCell"], None, "a")
         weights[~valid] = 0
         if not weights.any():
             return bank, "empty"
@@ -249,7 +256,10 @@ class Plan:
                 # Failure to fit that working set consumes no random draws.
                 signed = scope.axis == 3 and scope.mean and not prepaid and len(ids) <= 12 * 896
                 answer = None
-                if signed:
+                if (sampled and step and step == len(order)-1
+                        and all(s.axis == 2 for s in order[:step])):
+                    answer = conditioned_memberships(scope, slots, ids, at, assigned, weights, rng, seed)
+                elif signed:
                     answer = draw(scope, slots, ids, at, assigned, weights, rng,
                                   centered=True, probe=sampled, sparse=sampled)
                 if answer is not None:
@@ -335,6 +345,50 @@ def rank_draw(bank, layout, at, tiles, weights, seed, key, amount, rep=12, *, sl
 
 class Limit(Exception):
     """Search budget exhausted, distinct from a completed zero-mass search."""
+
+
+def conditioned_memberships(scope, slots, ids, at, assigned, weights, rng, seed):
+    """Integrate hidden category membership after the grade subtotal.
+
+    Choose whole layouts by their *post-grade* mass. The twelve replicas
+    retain their conditional weights. Split the exact signed lattice across
+    independent sets of rows, never split a constraint within one box.
+    """
+    from .mean_lattice import line
+    from .neutral import constrain
+    if not line(scope, ids.shape[1]):
+        return None
+    mass = weights.reshape(-1, 12).sum(1)
+    eligible = np.flatnonzero(mass > 0)
+    if not len(eligible):
+        return None
+    budget = min(144, max(48, len(mass)//12))
+    keep, total = constrain(eligible, mass[eligible], budget, seed+82823)
+    keep = np.asarray(keep)
+    scaled = weights.reshape(-1, 12)[keep] * (total / mass[keep])[:,None]
+    out = ids.copy()
+    ratio = np.zeros(len(ids))
+
+    def visit(blocks):
+        checkpoint()
+        rows = (blocks[:,None]*12 + np.arange(12)).ravel()
+        answer = draw(scope, slots, ids[rows], at[rows], assigned[rows], weights[rows],
+                      rng, centered=True, sparse=True, probe=True)
+        if answer is None:
+            if len(blocks) <= 2:
+                return False
+            mid = len(blocks)//2
+            return visit(blocks[:mid]) and visit(blocks[mid:])
+        out[rows], ratio[rows] = answer
+        return True
+
+    for i in range(0,len(keep),16):
+        if not visit(keep[i:i+16]):
+            # No partially solved subset may escape on a workspace miss.
+            return None
+    weights.fill(0)
+    weights.reshape(-1,12)[keep] = scaled
+    return out, ratio
 
 
 def reduce_memberships(groups, weights, rep, seed):

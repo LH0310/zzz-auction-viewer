@@ -483,11 +483,13 @@ class HUD(Paint):
             self.txt(17,114,note,12,AQUA,'bold',277)
             return
         if phase=='bid' and 'cap' in x:
-            self.tag('出价上限')
+            self.tag('暂估上限' if x.get('samplingWarning') else '出价上限')
             self.txt(119,58,wan(x['cap']) if x['cap'] else ('建议停手' if x.get('bidEdge') else '低于起拍价'),32,YELLOW,'bold',175,'l',True,.5,True)
             self.txt(17,89,'现价 '+wan(x.get('currentPrice')),15,WHITE,'bold',135)
             self.txt(294,89,'回本 '+pct(x.get('currentCover')),16,AQUA,'bold',134,'r')
-            if show_bid_goal(x):
+            if x.get("samplingWarning") and not x.get("subsetNote"):
+                self.txt(17,112,x["samplingWarning"],12,YELLOW,"bold",276)
+            elif show_bid_goal(x):
                 self.txt(17,112,'长期收益优先',12,ASH)
                 progress=x.get('progress')
                 if progress:

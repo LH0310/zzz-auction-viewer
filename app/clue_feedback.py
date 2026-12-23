@@ -157,6 +157,10 @@ class Feedback:
                     self.visual[key] = [dict(t) for t in reveal["items"]]
                 items = e.get("marks") or self.visual.get(key, [])
                 names = e.get("namedCategories")
+                if k == 5004 and e.get("pictureCategory"):
+                    # Match the entire certified category, including prior
+                    # outlines whose icon or category resolved on a later frame.
+                    names = (e["pictureCategory"],)
                 if names:
                     items = [t for t in reader.tiles if t.get("c") in names]
                 if priced:
@@ -180,6 +184,13 @@ class Feedback:
                     detail = "、".join(names) + " · " + detail
                     if pending:
                         detail += " · 全品类待核"
+                if k == 5004 and names and priced:
+                    from item_fingerprint import NAMES
+                    named = sum("itemId" in t for t in items)
+                    matches = [tile_label(t) + (" "+NAMES[t["itemId"]] if "itemId" in t else "")
+                               for t in items]
+                    detail += f" · 图鉴 {named}/{count}"
+                    pending |= bool(count and named < count)
                 status = "部分计入" if pending else "已计入" if applied else "待核格盘"
                 if (priced and not shown and card["f"] in (3, 7)
                         and not reader.audit.get("picker_open") and not reader.audit.get("value_conflict")):
