@@ -372,7 +372,9 @@ class ReaderCommands:
                 return
             if not rounds.active or match!=rounds.match:
                 continue
-            if action=='zero' and not rounds.reader.paid_seen:
+            if isinstance(action,tuple) and action[0]=='freeRoom':
+                rounds.reader.select_free_room(action[1])
+            elif action=='zero' and not rounds.reader.paid_seen:
                 rounds.zero=not rounds.zero
             elif action=='refresh' and not rounds.reader.done and rounds.reader.phase!='settle':
                 rounds.reader.refresh_grid()

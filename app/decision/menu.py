@@ -29,7 +29,8 @@ def second_purchase(reader, rd, rows, fee):
 
 def quote_ids(phase, rows, tiles=()):
     """Subsample a richer uniform draw only when the eligible pools match."""
-    if (phase == "buy" and len(rows) == 3 and sum(bool(g) for _, _, g in rows) == 1
+    if (phase == "buy" and len(rows) == 3 and (sum(bool(g) for _, _, g in rows) == 1
+            or (sum(bool(g) for _, _, g in rows) == 2 and any(p == 0 for _,p,_ in rows)))
             and all((price is None) == bool(g) for _, price, g in rows)):
         # Only the confirmed second-purchase path requests these quotes.
         # Keep the original slot mapping in rows for HUD and audio.

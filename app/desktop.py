@@ -224,6 +224,11 @@ class Viewer:
 
     def action(self,key):
         if bid_welcome.select(self,key):return
+        if isinstance(key,tuple) and key[0]=='freeRoom':
+            if key[1] in self.latest.get('freeRooms',()) and self.worker.enabled:
+                self.worker.commands.send(self.latest.get('match'),key)
+                self.worker.change(True)
+            return
         if key=='diagnose':
             self.export_connection()
             return

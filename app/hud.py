@@ -696,6 +696,12 @@ class HUD(Paint):
         self.txt(325+span,114,labels[3],px,ASH,'bold',right,'r')
 
     def graph(self,x,hot=None):
+        if x.get('freeRooms'):
+            self.txt(326,54,'点选本局场次，开始整箱估值',15,YELLOW,'bold',288)
+            for i,name in enumerate(x['freeRooms']):
+                self.button(325+98*i,70,91,('freeRoom',name),name,h=28)
+            self.txt(326,112,'未选择时，第二轮自动核对抢拍费',12,ASH,'bold',292)
+            return
         hist=x.get('hist');q=x.get('q');risk=x.get('risk')
         span=chart_span(x)
         mapped=span==184

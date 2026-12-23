@@ -9,7 +9,7 @@
   "app/decision/bid_preference.py": "f79dd5b9be775f2dcf61e8880e7f9ab1f16a0d797d895632eb3d09595715cd68",
   "app/decision/clue_value.py": "0f1227d8d6d437d2daac2ee6a1beac18b3e6fc357f6162e19f509533d32b7415",
   "app/decision/information.py": "7906fe1b2b7739681594012c9356d502a523de59ca84de10373eb740d0536526",
-  "app/decision/menu.py": "51bd414eb17204466046cd3646266c318e403f84ba86bfed88a27b568645c69c",
+  "app/decision/menu.py": "73a5d62246ca615b90b9dd9d7f31d7bff5504f3f71cbc1f04ec2ac6bf373a393",
   "app/decision/random_clues.py": "b2d952d1f220dd967d2d8245d2f00bbf6fbea981be0a98d7bcbfcf568f702db4",
   "app/game_rules.py": "48de9ae898dbe075c4f64a4dbf3d2c98ba8d1b870ac3690790f4e4cfa02a21ee",
   "app/grid_geometry.py": "a592af28b4b5908b171bed5b3817922feef07cb71c45929a8939d947df0ef64f",

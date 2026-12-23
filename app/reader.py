@@ -6,7 +6,7 @@ from time import perf_counter, thread_time
 os.environ.setdefault('OMP_NUM_THREADS','1')
 os.environ.setdefault('OPENBLAS_NUM_THREADS','1')
 import numpy as np
-from game_rules import PUBLIC, BY_BUY, BY_STEP, MAX_RUSH_READING, MAX_CARD_READING
+from game_rules import VENUES, PUBLIC, BY_BUY, BY_STEP, MAX_RUSH_READING, MAX_CARD_READING
 from game_rules import CARDS, CATS, GRADES, ITEMS, ROLES, coins, txt, reveal_fields
 from infer import Bank
 from selection_evidence import SkillReveals, CompleteReveals, clear_inferred
@@ -89,6 +89,7 @@ class Reader:
     self._clear_grid()
     if getattr(self,"free_job",None):self.free_job[1].cancel()
     self.free_job=None
+    self.free_seen=False;self.free_choice=None;self.rush_room_vote=None
     self.refresh_pending=False
     self.venue=None;self.venue_loader=None;self.venue_vote=None
     self.rules=PUBLIC;self.bank=Bank();self.position_model=None
@@ -172,6 +173,39 @@ class Reader:
         self.received.pop(8001)
         self.facts.pop(8001,None)
 
+ def select_free_room(self,name):
+    if (self.free_seen and not self.room and not self.done and not self.collection.conflict
+        and name in VENUES and self.phase in ('buy','pub','lot')):
+        self.free_choice=name
+
+ def free_room(self,im,r):
+    # Free prices carry no venue information. Round 2/3 has a separate,
+    # fixed rush fee. Check both crops, the label and consecutive frames.
+    detected=None
+    if r in (2,3):
+        words=self.ocr(im,[(288,438,355,462),(290,438,353,463),(390,437,477,465)])
+        a,b,title=words
+        if (min(w[1] for w in words)>=.8 and '提前竞拍' in title[0].replace(' ','')
+            and money(a)==money(b)):
+            detected=next((v.name for v in VENUES.values()
+                       if money(a)==(v.rush_second if r==2 else v.rush_third)),None)
+    vote=(r,detected) if detected else None
+    stable=vote and vote==self.rush_room_vote
+    self.rush_room_vote=vote
+    if detected and not stable:return wait('正在复核提前竞拍费用')
+    if self.room:
+        if detected and detected!=self.venue:
+            self.collection.conflict=True
+            self.room=False;self.venue=None;self.p=None;self.view=None;self.pub=None
+            self.refiner.reset()
+            return out('stop','场次冲突','抢拍费与选择不符，暂停建议')
+        if detected:self.free_choice=None
+        return
+    name=detected or self.free_choice
+    if not name:return
+    self.audit['freeVenueSource']='rush' if detected else 'selected'
+    return self.bind_room(VENUES[name])
+
  def check_venue(self,source,number):
     """Bind once per round log. An inconsistent room is never relabelled."""
     if self.collection.conflict:return out('stop','场次冲突','本局只记录')
@@ -188,6 +222,9 @@ class Reader:
     if self.venue==rules.name:return
     if not repeated:
         return wait(f'正在复核{rules.name}')
+    return self.bind_room(rules)
+
+ def bind_room(self,rules):
     if self.bank.room!=rules.name:self.bank=Bank(room=rules.name)
     if self.venue_loader:
         if self.venue_loader(self,rules) is False:
@@ -1000,6 +1037,9 @@ class Reader:
     begin=perf_counter()
     self.diagnostic_stage="read"
     raw=self._read(im)
+    if (self.free_seen and not self.room and not self.collection.conflict
+        and self.phase in ('buy','pub','lot') and not self.done):
+        raw['freeRooms']=list(VENUES)
     self.diagnostic_stage="display"
     if self.audit.get("sale_banner"):return raw
     if self.phase=='history' and raw.get('mode')=='read':
@@ -1791,10 +1831,15 @@ class Reader:
         added=[t for t in self.audit.get('candidate_grid',[]) if t.get('q') and t.get('w')
                and not t.get('region') and not any(tile_mask(t)&tile_mask(b) for b in before)]
         self.late_grid=added if len(added)==CARDS[self.late_picture[1]]['args'][1] else None
+    if self.audit.get('freeSlots'):self.free_seen=True
+    if (self.free_seen and not self.collection.conflict
+        and (not self.room or (self.free_choice and r in (2,3)))):
+        pending=self.free_room(im,r)
+        if pending:return pending
     if phase=='buy':
         shown=[c for k,c,g in rows if c and not g]
         stable=self.confirm(('buy',r,tuple(rows)))
-        if self.audit.get('freeSlots') and (not self.room or any(g for _,_,g in rows)):
+        if self.audit.get('freeSlots') and not self.room:
             self.venue_vote=None
             if not stable:return wait('正在复读免费选购状态')
             # The free menu has no venue marker. Never train or price bids
@@ -1810,6 +1855,8 @@ class Reader:
         if not stable:return wait('正在复读选购状态')
     elif not self.room:
         self.lastRound=r
+        if self.free_seen:
+            return out('read','免费选购 · 待确认场次','请在右侧选择本局场次，继续估值',phase=phase,round=r)
         label='公共线索' if phase=='pub' else '线索拍卖'
         return out('wait','第 '+str(r)+' 轮 · '+label,'中途接入，等选购价或终拍档位确认场次',phase=phase,round=r)
     elif not self.confirm((phase,r,tuple((k,g) for k,_,g in rows) if phase=='lot' else tuple(rows))):return wait('正在复核线索')
@@ -1820,7 +1867,9 @@ class Reader:
     if (not self.hero and self.role=='auto' and r==1 and phase=='buy'
         and len(self.current)>6 and time.monotonic()-self.opening_at<1.3):
         return wait('等待首轮角色技能显示')
-    second=second_purchase(self,r,rows,current_fee)
+    extra_free=bool(self.audit.get('freeSlots') and any(g for _,_,g in rows)
+                    and all(not g or ('buy',r,k) in self.book.entries for k,_,g in rows))
+    second=extra_free or second_purchase(self,r,rows,current_fee)
     if second:self.audit['second_purchase']=True
     info=self.update(im);info['round']=r
     if self.issue and not (phase=='buy' and self.issue==SPARSE):return out('wait','暂停建议',self.issue,**info)
@@ -1830,7 +1879,11 @@ class Reader:
         k=offers[0]['id'] if offers[0].get('source')=='pub' else None
         return out('read','查看公共线索',txt(k) if k else '等待本轮公示翻牌',**info)
     collected=next((k for (src,rd,k) in reversed(self.book.entries) if (src,rd)==(phase,r)),None)
-    if second and self.p and info.get('q') and not self.issue and (
+    if extra_free and self.p and info.get('q') and not self.issue:
+        if all(not g or CARDS[k]['f']!=8 or k in self.facts for k,_,g in rows):
+            info['secondPurchase']=True
+        else:return out('read','正在复核已购免费线索','等待读数',**info)
+    elif second and self.p and info.get('q') and not self.issue and (
             collected not in self.facts or represented(collected,self.p.get('seen',()),self)):
         info['secondPurchase']=True
     elif collected or any(g for _,_,g in rows) or (phase=='buy' and re.search('已购[12]',bought[0])):

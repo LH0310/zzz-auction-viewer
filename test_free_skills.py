@@ -66,7 +66,45 @@ def test_z():
     assert not r.facts
 
 
+
+def test_room():
+    from desktop_core import ReaderCommands
+    from types import SimpleNamespace
+    from hud import paint
+    from decision.menu import quote_ids
+    r=Reader()
+    r.free_seen=True
+    r.phase='buy'
+    rounds=SimpleNamespace(reader=r,match=4,active=True)
+    _,buttons=paint(dict(phase='buy',mode='read',freeRooms=list(VENUES)))
+    key=next(cmd for *_,cmd in buttons if cmd==('freeRoom','富豪场'))
+    queue=ReaderCommands()
+    queue.send(3,key)
+    queue.apply(rounds)
+    assert not r.free_choice
+    queue.send(4,key)
+    queue.apply(rounds)
+    assert r.free_choice=='富豪场'
+    r.free_room(None,1)
+    assert r.venue=='富豪场'
+    def fee(a,b):
+        with patch.object(r,'ocr',return_value=[(a,.98),(b,.98),('提前竞拍',.95)]):
+            return r.free_room(None,2)
+    fee('150,000','150,000')
+    assert fee('150,000','150,000')['mode']=='stop' and r.collection.conflict
+    r.reset()
+    assert not r.free_seen and not r.free_choice
+    fee('300,000','30,000')
+    assert not r.venue
+    fee('300,000','300,000')
+    assert not r.venue
+    fee('300,000','300,000')
+    assert r.venue=='富豪场'
+    assert quote_ids('buy',[(8205,None,True),(2203,0,False),(2401,None,True)])==(2203,)
+
+
 if __name__=="__main__":
+    test_room()
     test_buttons()
     test_z()
     print("PASS free menus, venue isolation, Z skill and conflicts")
