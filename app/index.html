@@ -754,7 +754,7 @@ function render(doc,x){
  set(get('reason'),evidence.length?evidence.join(' · '):[cover,miniBid?'':x.reason].filter(Boolean).join(' · '));
  set(get('delay'),logFailed?'日志写入异常':x.ms!=null?'处理 '+x.ms+' ms':stream?'正在共享':'未共享');
  set(get('stage'),[x.hero||(x.phase?(el('role').value==='general'?'通用':'角色未确认'):null),x.round?'第 '+x.round+' 轮':null,({bid:goal?'终拍 · '+goal:'最终拍卖',pub:'公共线索',buy:'购买线索',lot:'竞拍线索'})[x.phase]].filter(Boolean).join(' · ')||(stream?'正在读屏':'拍卖 __VIEWER_VERSION__'));
- const edge=x.phase==='bid'&&x.bidEdge;
+ const edge=x.phase==='bid'&&!x.heldRaise&&x.bidEdge;
  const rush=x.phase==='bid'&&x.rushSignal;
  const jump=x.phase==='bid'&&x.currentPrice&&!x.archived&&x.rivalJump;
  const baseLabel=rush?((rush.shadow?'对照 · ':'')+'第'+rush.round+'轮 '+rush.seat+'P '+(rush.hero||'角色未确认')+' · 已确认线索 '+rush.cards.length+' 张 · 历史 '+rush.n+' 局'+(edge?' · 获拍均值 '+wan(edge.ifWon)+' 万':'')):edge?('出 '+wan(edge.price)+' 万较停手 '+(edge.extra>=0?'+':'')+edge.extra.toLocaleString('zh-CN')+' 币 · 停手预期补偿 '+cash(edge.passRefund)+' · 样本 '+edge.games+' 局'):x.phase==='bid'?'':evidenceLabel(x);

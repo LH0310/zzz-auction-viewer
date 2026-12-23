@@ -53,11 +53,37 @@ class BatchRecovery:
         return budget
 
 
+def dominant_batch(progress):
+    return progress.get("batches", 0) >= 4 and (progress.get("maxBatchShare") or 0) > .65
+
+
+def guard_bid_raise(reader, info, cap):
+    """Limit only the displayed offer. Keep all sample weights and prices intact."""
+    signal = info.get("rushSignal") or {}
+    scope = (
+        reader.rules, getattr(reader, "key", None), info.get("round") or getattr(reader, "lastRound", None),
+        getattr(reader, "bid_preference", "return"),
+        None if not signal or signal.get("shadow") else tuple(signal.get(k) for k in ("round", "seat", "hero", "cards")),
+        bool(info.get("partial") or info.get("subsetNote")),
+    )
+    prior = getattr(reader, "last_bid_cap", None)
+    if (prior and prior[0] == scope and cap > prior[1]
+            and dominant_batch(info.get("progress") or {})):
+        info["heldRaise"] = dict(proposed=cap, held=prior[1])
+        if "bidPreference" in info:
+            info["bidPreference"] = dict(info["bidPreference"], cap=prior[1])
+        return prior[1]
+    reader.last_bid_cap = (scope, cap)
+    return cap
+
+
 def sampling_warning(info, stats):
     """Label a weak bid preview while independent evidence is still missing."""
     progress = info.get("progress") or {}
     n = progress.get("batches", 0)
-    if n >= 4 and (progress.get("maxBatchShare") or 0) > .65:
+    if dominant_batch(progress):
+        if info.get("heldRaise"):
+            return "单批权重过高，暂不上调"
         return "单批权重过高，报价暂估"
     if (not n and stats.get("completed", 0) >= 6 and not stats.get("selectedMerged")
             and stats.get("rejected", 0) >= 5):

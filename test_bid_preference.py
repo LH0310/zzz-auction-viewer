@@ -64,7 +64,39 @@ def test_switch_on_same_box():
     assert "bidPreference" not in info
 
 
+def test_dominant_batch():
+    reader = SimpleNamespace(
+        box=None, p=None, rules=WEALTHY, opponents=None, lastRound=2, key=("same",)
+    )
+
+    def quote(value, share, n=269):
+        info = dict(
+            phase="bid",
+            hist=dict(mean=value, mass=[1.0], step=10000, start=value-5000),
+            progress=dict(batches=n, maxBatchShare=share, stable=False),
+        )
+        return Reader.final_view(reader, info)
+
+    assert quote(9100000, 0.16924, 266)["cap"] == 9100000
+    for share in (0.69447, 0.67369):
+        held = quote(9600000, share)
+        assert held["cap"] == 9100000 and held["hist"]["mean"] == 9600000
+        assert held["heldRaise"] == dict(proposed=9600000, held=9100000)
+        assert "暂不上调" in held["samplingWarning"]
+    assert quote(8600000, 0.68)["cap"] == 8600000
+    assert quote(9600000, 0.68)["cap"] == 8600000
+    assert quote(9600000, 0.65)["cap"] == 9600000
+    assert quote(0, 0.70)["cap"] == 0
+    assert quote(9100000, 0.75)["cap"] == 0
+    reader.key = ("new clue",)
+    assert quote(9600000, 0.78)["cap"] == 9600000
+    reader.bid_preference = "balanced"
+    assert quote(10100000, 0.78)["cap"] == 10100000
+    assert quote(10600000, 0.8)["bidPreference"]["cap"] == 10100000
+
+
 if __name__ == "__main__":
+    test_dominant_batch()
     test_persistence()
     test_risk_budget()
     test_switch_on_same_box()

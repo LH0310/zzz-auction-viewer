@@ -149,6 +149,7 @@ class Reader:
     self.final_grid=None;self.final_snapshot=None
     self.final_evidence=None;self.final_observations={}
     self.cover_cache=None
+    self.last_bid_cap=None
     self.edge_state=None
     self.feedback=Feedback()
     self.duplicates=set()
@@ -917,7 +918,7 @@ class Reader:
     self.rush_key=self.rush_result=self.rush_cache=self.board_request=self.failed_evidence=None
     self.final_grid=self.final_snapshot=self.final_evidence=self.bid_preview=self.bid_proof=None
     self.previous_quote=self.preview_cache=self.support.previous=self.continuation_scope=None
-    self.view_key=self.suspended_grid=self.edge_state=None
+    self.view_key=self.suspended_grid=self.edge_state=self.last_bid_cap=None
     self.menu_advice=MenuAdvice()
     self.price_axis=PriceAxis()
     self.support.cancel()
@@ -2083,12 +2084,15 @@ class Reader:
         note=f'{a["seat"]}P{tag} {a["delta"]/10000:+.1f}万'+(f' · {edge["price"]/10000:g}万被跟 {edge["follow"]:.0%}' if edge else '')
     if info.get("positionCalibration"):
         note=f'位置校准后 {decision["mean"]/10000:.1f}万'+(' · '+note if note else '')
-    from box_stream import sampling_warning
+    from box_stream import sampling_warning, guard_bid_raise
+    cap=guard_bid_raise(self,info,cap)
     warning=sampling_warning(info,getattr(self,"audit",{}).get("sampling") or {})
     if warning:
         info["samplingWarning"]=warning
         note=warning+" · "+note
     preference=info.get("bidPreference")
-    if preference:
+    if info.get("heldRaise"):
+        note=warning
+    elif preference:
         note=preference["label"]+" · 原上限 "+coins(preference["base"])+(" · "+note if note else "")
-    return out("read","最高出价 "+coins(cap) if cap else ("建议停手" if edge or preference else "低于起拍价"),note,cap=cap,**info)
+    return out("read","最高出价 "+coins(cap) if cap else ("建议停手" if edge or preference or info.get("heldRaise") else "低于起拍价"),note,cap=cap,**info)
