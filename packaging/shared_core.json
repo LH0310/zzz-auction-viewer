@@ -15,7 +15,7 @@
   "app/peer.py": "f815a077d6b0304fb90b648d5ee42762ef747f2f811e1ff8ae092d1fef3e2d4b",
   "app/perf_log.py": "2213a4163b778dc3e44419f8fd079637b2a9d5f5334307e21c5fc12ec3ccda1d",
   "app/recognition/__init__.py": "4b0d34aa73ee1e8b3cac196f8b53cc3c883c614bdec9c6abf2040803ba2693c3",
-  "app/recognition/cards.py": "d975f30ab3cce41c9716094b29f8d2e428523ed89fa55dead90b96c7c6afef4f",
+  "app/recognition/cards.py": "11548d301a99daa627026178bccd7b464758da1d800f57ab902e74ef99025135",
   "app/recognition/clue_amount.py": "cfd345035e2b6a99729042a56d4c4ea252b838d2ffa66b52c6dda4ca8900555e",
   "app/recognition/contours.py": "e4468d5fc70a61e035279eef0597551dc58da1589b7944da79cc2ca440d95e0a",
   "app/recognition/countdown.py": "b2af47645876a66ddec19a5a7a49eee0561ccefa6194c03d83d1d355dc1b52e0",
