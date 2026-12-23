@@ -109,6 +109,7 @@ class Analyzer:
                     if stream is not None and stream.settlement_observer is None:
                         stream.settlement_observer=lambda ts,small,client,owner=stream: (
                             self.settlement(ts,small,client) if self.feed.current is owner else None)
+                    self.rounds.reader.bid_preference=self.prefs.get("bidPreference","return")
                     x=self.rounds.feed(im,*self.options,original=p[3] if len(p)>3 else None,stamp=stamp)
                     reader=self.rounds.reader
                     recognition=0.

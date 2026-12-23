@@ -239,7 +239,7 @@ summary:after{content:"";width:7px;height:7px;border:solid #eee;border-width:0 2
 <small>橙色表示待核对，黄色表示切换或等待读数。只显示助手实际收到的拍卖格盘。播放时略过长停顿。</small>
 <div id="gridWarning"></div>
 </div></div></section><div id="perGame"></div><div id="archivePlot" hidden></div><div id="timeline"></div><small>时间从开始共享算起。相同状态合并展示，未收到显示回执的模型输出仅供排查。</small></details>
-<details id="guide"><summary>怎样读图</summary><p class="tip">“新增已读”是此次从格盘确认的新信息，重复揭示已知藏品可能没有新增。新线索改变估值时，浅蓝色轮廓短暂显示上一次分布，光点沿曲线移向新中位数。同一局横轴只扩不缩。图外尾部仍计入均值、累计概率和回本概率。曲线越高，附近的候选货值越集中。曲线经过平滑，回本概率和区间概率按原始权重计算。单一货值显示竖线，旧记录保留柱状图。默认显示概率最高的一档，悬停或点击查看各区间概率和累计值。两条浅灰细线标出中间 80% 区间的上下界，白色虚线是中位数。货值中位数描述箱子价值。出价上限以长期收益为目标，按可出价档位给出，可能高于或低于中位数。回本按现价计算，包含持平，计入本局投入和入场费。请自行核对余额、领拍状态和下一档价格。</p><p class="tip warn">程序不会代你点击。第三方辅助可能带来账号风险，是否使用请自行判断。</p></details>
+<details id="guide"><summary>怎样读图</summary><p class="tip">“新增已读”是此次从格盘确认的新信息，重复揭示已知藏品可能没有新增。新线索改变估值时，浅蓝色轮廓短暂显示上一次分布，光点沿曲线移向新中位数。同一局横轴只扩不缩。图外尾部仍计入均值、累计概率和回本概率。曲线越高，附近的候选货值越集中。曲线经过平滑，回本概率和区间概率按原始权重计算。单一货值显示竖线，旧记录保留柱状图。默认显示概率最高的一档，悬停或点击查看各区间概率和累计值。两条浅灰细线标出中间 80% 区间的上下界，白色虚线是中位数。货值中位数描述箱子价值。出价上限默认追求长期收益，可在设置里选择均衡或低波动。货值越不确定，稳健档越倾向于提前停手，可能错过高收益，也可能更常只损失已付费用。上限，按可出价档位给出，可能高于或低于中位数。回本按现价计算，包含持平，计入本局投入和入场费。请自行核对余额、领拍状态和下一档价格。</p><p class="tip warn">程序不会代你点击。第三方辅助可能带来账号风险，是否使用请自行判断。</p></details>
 <details><summary>估值方法、局限与隐私</summary><p>大众场使用同场统计，新贵场使用 50 局，富豪场使用 392 局。估值、进轮与玩家跟价均按场次分别更新。新贵场和富豪场缺少个人记录时，用同场末价近似推断继续加价的机会，无法还原逐口报价。星见雅模式按轮次复核 C、B、A 级轮廓，用物品表抽取能放进未定区域的摆法。看不全时可暂停建议。轮廓、价格与漏读都有误差，抽样不代表真实掉率。游戏参考一般只作对照。单件新增时可用前后区间两端校验品质与尺寸，不直接约束整箱。星见雅揭示完 C、B、A 后，如果所有已知藏品连续排列且只剩尾部空白，模型按随机次序假设下调高品质藏品全在末尾的权重。这个假设可能偏差，不能证明没有 S。</p><p>线索参考上限按不同成交价下跟价决策的平均改善计算。用四组模拟样本交叉验证，上限为零也可能是样本中没测出增益。星见雅会考虑后续免费轮廓。二进三、三进四分别用同场历史记录估计，按已识别的对手阵容修正。手动覆盖时两段使用同一个数。终拍止价不扣已经支付的费用。星见雅第四轮完整轮廓的校准只看本局之前核验过的同类结算。抢拍沿用单独的情景模拟。这版以试用为主，没有经过盈利验证。</p><p>画面只送到这台电脑的本地识别服务。默认关闭格盘、赠礼及结算画面存档。不采集音频，不读取游戏内存，不控制鼠标键盘。停止共享会清空临时画面。本机长期保留逐局数字、轮廓、线索、模型输出、显示状态和耗时。结算被识别后自动停止，最长 15 分钟。</p></details>
 <video id="feed" autoplay muted playsinline></video></main>
 <script>
@@ -748,7 +748,7 @@ function render(doc,x){
  }
  if(x.refining&&proof?.floor&&!x.q)evidence.unshift('正在核验更多摆法');
  if(x.informationOnly)evidence.unshift(x.reason);
- const goal=x.phase==='bid'&&x.cap&&x.q&&!['stop','done','wait','pass'].includes(x.mode)&&!x.archived&&!x.partial&&!x.subsetNote&&!x.readOnly?'长期收益优先':'';
+ const goal=x.phase==='bid'&&x.cap&&x.q&&!['stop','done','wait','pass'].includes(x.mode)&&!x.archived&&!x.partial&&!x.subsetNote&&!x.readOnly?(x.bidPreference?.label||'长期收益优先'):'';
  const cover=x.phase==='bid'&&x.hist&&!x.archived?'现价 '+(x.currentPrice?wan(x.currentPrice)+' 万':'—')+' · 回本 '+(x.currentCover==null?'—':pct(x.currentCover)):'';
  const miniBid=goal && doc!==document;
  set(get('reason'),evidence.length?evidence.join(' · '):[cover,miniBid?'':x.reason].filter(Boolean).join(' · '));

@@ -1955,6 +1955,8 @@ class Reader:
             cap=edge["cap"]
             info["bidEdge"]=edge
     if not edge:self.edge_state=None
+    from decision.bid_preference import apply as apply_preference
+    cap=apply_preference(self,info,decision,post,cap)
     price=current_price(im,self.ocr,self.rules) if im is not None else None
     if price:
         info["currentPrice"]=price
@@ -1983,4 +1985,7 @@ class Reader:
     if warning:
         info["samplingWarning"]=warning
         note=warning+" · "+note
-    return out("read","最高出价 "+coins(cap) if cap else ("建议停手" if edge else "低于起拍价"),note,cap=cap,**info)
+    preference=info.get("bidPreference")
+    if preference:
+        note=preference["label"]+" · 原上限 "+coins(preference["base"])+(" · "+note if note else "")
+    return out("read","最高出价 "+coins(cap) if cap else ("建议停手" if edge or preference else "低于起拍价"),note,cap=cap,**info)

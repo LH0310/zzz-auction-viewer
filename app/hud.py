@@ -484,13 +484,13 @@ class HUD(Paint):
             return
         if phase=='bid' and 'cap' in x:
             self.tag('暂估上限' if x.get('samplingWarning') else '出价上限')
-            self.txt(119,58,wan(x['cap']) if x['cap'] else ('建议停手' if x.get('bidEdge') else '低于起拍价'),32,YELLOW,'bold',175,'l',True,.5,True)
+            self.txt(119,58,wan(x['cap']) if x['cap'] else ('建议停手' if x.get('bidEdge') or x.get('bidPreference') else '低于起拍价'),32,YELLOW,'bold',175,'l',True,.5,True)
             self.txt(17,89,'现价 '+wan(x.get('currentPrice')),15,WHITE,'bold',135)
             self.txt(294,89,'回本 '+pct(x.get('currentCover')),16,AQUA,'bold',134,'r')
             if x.get("samplingWarning") and not x.get("subsetNote"):
                 self.txt(17,112,x["samplingWarning"],12,YELLOW,"bold",276)
             elif show_bid_goal(x):
-                self.txt(17,112,'长期收益优先',12,ASH)
+                self.txt(17,112,(x.get('bidPreference') or {}).get('label','长期收益优先'),12,ASH)
                 progress=x.get('progress')
                 if progress:
                     state='采样稳定' if progress.get('stable') else '采样中'
@@ -853,7 +853,7 @@ class HUD(Paint):
 
     def expanded(self,x,note):
         if x.get('phase')=='bid' and x.get('q'):
-            if show_bid_goal(x) and (x.get('positionCalibration') or x.get('bidEdge') or x.get('rushSignal')):
+            if show_bid_goal(x) and (x.get('bidPreference') or x.get('positionCalibration') or x.get('bidEdge') or x.get('rushSignal')):
                 self.txt(17,148,x.get('reason'),13,ASH,'bold',598)
             if x.get('currentPrice') and x.get('rivalJump') and not x.get('archived'):
                 self.txt(17,255,'若下一笔由对手加价',13,ASH)

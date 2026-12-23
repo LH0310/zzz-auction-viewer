@@ -7,10 +7,11 @@ MODES = ("balanced", "smooth", "quality", "custom")
 
 
 def preferences(path):
-    defaults=dict(alpha=90,paused=False,sound=True,sampling="balanced",maximum=60)
+    from decision.bid_preference import LABELS
+    defaults=dict(bidPreference="return",alpha=90,paused=False,sound=True,sampling="balanced",maximum=60)
     try:
         src=json.loads(path.read_text(encoding='utf8'))
-        for k,allowed in dict(alpha=[75,90,100],paused=[True,False],sound=[True,False],sampling=MODES,maximum=range(1,61)).items():
+        for k,allowed in dict(bidPreference=LABELS,alpha=[75,90,100],paused=[True,False],sound=[True,False],sampling=MODES,maximum=range(1,61)).items():
             if type(src.get(k))==type(defaults[k]) and src[k] in allowed:defaults[k]=src[k]
     except (OSError,ValueError,KeyError,TypeError,AttributeError):pass
     return defaults

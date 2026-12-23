@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCK = "packaging/shared_core.json"
 GROUPS = ("app/valuation/", "app/recognition/", "rust/")
 FIXED = """replay_failures adaptive alerts box_stream contour_cuda contour_v2 game_rules grid_geometry infer
-peer refine decision/auction_edge decision/menu decision/random_clues decision/clue_value decision/information selection_evidence perf_log sampling_panel worker_schedule""".split()
+peer refine decision/auction_edge decision/bid_preference decision/menu decision/random_clues decision/clue_value decision/information selection_evidence perf_log sampling_panel worker_schedule""".split()
 MAP = {f"app/{name}.py": f"app/{name}.py" for name in FIXED}
 MAP.update({"tests/test_failure_frames.py": "test_failure_frames.py",
             "app/valuation/auction_cpu.dll": "trained/auction_cpu.dll",
@@ -25,6 +25,7 @@ MAP.update({"tests/test_failure_frames.py": "test_failure_frames.py",
             "tests/test_pooled_evidence.py": "test_pooled_evidence.py",
             "tests/test_residual_prices.py": "test_residual_prices.py",
             "tests/test_adaptive.py": "test_adaptive.py",
+            "tests/test_bid_preference.py": "test_bid_preference.py",
             "tests/test_evidence_equivalence.py": "test_evidence_equivalence.py",
             "tests/test_layout_recovery.py": "test_layout_recovery.py",
             "cuda/contour.cu": "cuda/contour.cu"})
