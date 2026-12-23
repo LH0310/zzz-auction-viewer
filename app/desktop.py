@@ -1,6 +1,7 @@
 """Window-only observer. No desktop capture, keyboard hooks or input automation."""
 import ctypes,os,sys,time,threading,json,traceback
 from pathlib import Path
+import bid_welcome
 from profile_mode import PROFILE as HOME, LOCAL
 from viewer_version import VERSION, DISPLAY_VERSION, identity
 # The policy tables are small. Do not fan out BLAS worker teams in the
@@ -147,6 +148,7 @@ class Analyzer:
 class Viewer:
     def __init__(self,root):
         self.root=root;self.prefs=preferences();self.strip=Strip(root,self.action)
+        self.welcome=bid_welcome.needs_choice(NATIVE/"preferences.json")
         self.cues=Tracker();self.audio=Player();self.demo=0
         self.root.report_callback_exception=self.on_error
         self.feed=CaptureSession(WindowFeed,sys.getwindowsversion().build);self.worker=Analyzer(self.feed,self.prefs)
@@ -184,6 +186,8 @@ class Viewer:
         if self.last_status!=value and save('status.json',value):
             self.last_status=value
     def choose(self,k,v):
+        if k=="bidPreference":
+            self.welcome=False
         self.prefs[k]=v;save('preferences.json',self.prefs)
         if k in ('sampling','maximum'):self.worker.stream.set_policy(self.prefs)
         if k in ('role','reach'):self.worker.change(self.worker.enabled)
@@ -219,6 +223,7 @@ class Viewer:
             messagebox.showinfo('已导出诊断','请用记事本打开 '+str(NATIVE/'connection.txt'))
 
     def action(self,key):
+        if bid_welcome.select(self,key):return
         if key=='diagnose':
             self.export_connection()
             return
@@ -233,7 +238,7 @@ class Viewer:
         if isinstance(key,tuple) and key[0]=='choose':
             _,k,v=key
             if k=='opponent':self.set_opponent(v)
-            elif self.prefs[k]!=v:self.choose(k,v)
+            elif k=='bidPreference' or self.prefs[k]!=v:self.choose(k,v)
             return
         if key in ('manual_options','sampling_options'):
             self.manual_options=key=='manual_options'
@@ -367,19 +372,21 @@ class Viewer:
                     'background' if not self.fore else 'connected' if self.feed.packet else 'connecting')
         box=boxes(self.target) if self.target and self.fore else None
         viewing=bool(self.panel and self.panel.focused() and not self.prefs['paused'])
-        if self.target and not box and now>self.force_until and not viewing:self.strip.hide()
+        welcome=bid_welcome.visible(self)
+        expanded=welcome or self.strip.expanded
+        if self.target and not box and now>self.force_until and not viewing and not welcome:self.strip.hide()
         else:
             if box:
                 client,work,_=box
                 shape=(client,work)
                 if self.last_shape!=shape:self.strip.fixed=None;self.last_shape=shape
-                loc=position(client,work,self.strip.expanded)
+                loc=position(client,work,expanded)
             else:
                 w=u.GetSystemMetrics(0);h=u.GetSystemMetrics(1);work=(0,0,w,h)
                 s=max(.8,min(1.5,h/1080,(w-30)/632))
-                W=round(632*s);H=round((304 if self.strip.expanded else 132)*s)
+                W=round(632*s);H=round((304 if expanded else 132)*s)
                 loc=(w-W-14,16,W,H,s)
-            compact=(not self.strip.expanded and not self.rounds.active and not self.note and not self.feed.error
+            compact=(not expanded and not self.rounds.active and not self.note and not self.feed.error
                      and not self.latest.get('phase') and self.latest.get('mode')!='done'
                      and self.latest.get('title') in ('已暂停','等待《绝区零》','等待切回游戏','已连接游戏','等待下一局','发现拍卖界面'))
             if compact:
@@ -390,8 +397,9 @@ class Viewer:
                 preview=LABELS[tuple(NOTES)[self.demo%len(NOTES)]]
                 self.strip.menu=(dict(self.prefs,preview=preview,hardware=self.worker.stream.hardware()),
                                  self.rounds.active,self.rounds.reader.remielle,decoder.status(),self.manual_options)
-            self.strip.place(loc,work,bool(box) or viewing or now<self.force_until,self.prefs['alpha'])
-            if compact:
+            self.strip.place(loc,work,bool(box) or viewing or now<self.force_until,100 if welcome else self.prefs['alpha'])
+            if welcome:bid_welcome.present(self.strip)
+            elif compact:
                 label=('助手 · 已暂停' if self.prefs['paused'] else '等待《绝区零》' if not self.target else
                        '切回游戏后继续' if not self.fore else '正在核对拍卖阶段' if self.rounds.candidate else
                        '已连接 · 等待下局' if self.rounds.after else '已连接 · 未见拍卖面板')
