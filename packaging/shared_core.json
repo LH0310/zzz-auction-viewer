@@ -1,6 +1,7 @@
 {
   "app/adaptive.py": "19617688f38db9e4f5c1102bbaef2e85f952a89becab41cf6ec5d8081c5fc023",
   "app/alerts.py": "ef30bb1919746d61a04959b6bc0b4b8e89b12f2cb63815b5e69ffcb48b50c294",
+  "app/bid_welcome.py": "676927f90a8df3499aa3484174ff23c2da970c195a85bba0ac2038d2a088bb4d",
   "app/box_stream.py": "0c4fe210f3e0d89021c490c0e94325387357753cecd9f5a13398e0ce2a650a7b",
   "app/contour_cuda.py": "ac7dfc597ed0182a05715840d64f6cfeadfe4e03d3ed6f95c900bedd65c1aec7",
   "app/contour_v2.py": "46aa63a28b9861deb0b69d6420eb72daeefecf503f3f23201346b6cd5539d3ae",
@@ -96,6 +97,7 @@
   "rust/sampling.rs": "7d63d026d8339f08e4ffe39da4f881fbc115d24d4b54498f6f252aa2e6eb444a",
   "test_adaptive.py": "d82bf5fffa3a187ec3781f5437759b27360d33517ec58331eb29d381ed49c91a",
   "test_bid_preference.py": "0b0596fcb0c6999d28fcc6094afed536dfde84a5023d09ad285c393696117240",
+  "test_bid_welcome.py": "499d4d94d81f037d41d9ff32c70c330cb31c35233f0c23625ad17058ed0c8c0b",
   "test_candidate_tilt.py": "dc1a8794544aab95bbae7e716c52827aaae536b9b261b655e36e376e8d6c87a0",
   "test_catalogue_position.py": "a56a6f6e1525bfb6826a72b103a6eff326133ec073b0a4d8fa6a561649ce7c40",
   "test_clue_review.py": "16422df96bc7d15dc293c6060093ba4b91051a13f649fe9e91418bb00581017a",
