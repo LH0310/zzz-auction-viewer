@@ -393,7 +393,7 @@ def packing(tiles, line, limit=144):
 def match_marks(tiles, cats, vis, line):
     # The incomplete categories were left entirely open in numeric search.
     # Reattach observations by identity, grade, category and spatial coverage.
-    from valuation.spatial import covers, positions
+    from valuation.spatial import positions
 
     marks = [(j, t) for j, t in enumerate(tiles) if t["c"] not in cats]
     fixed = [(j, t) for j, t in enumerate(tiles) if t["c"] in cats]
@@ -420,15 +420,9 @@ def match_marks(tiles, cats, vis, line):
                 continue
             if t.get("w") and (w, h) != (t["w"], t["h"]):
                 continue
-            opts = positions(free, w, h) & covers(x, y, w, h)
-            if t.get("w"):
-                opts &= 1 << (12 * y + x)
-            while opts:
-                bit = opts & -opts
-                opts -= bit
-                pos = bit.bit_length() - 1
+            if positions(free, w, h) & (1 << (12 * y + x)):
                 ids[j] = i
-                placed[j] = dict(t, x=pos % 12, y=pos // 12, w=w, h=h)
+                placed[j] = dict(t, w=w, h=h)
                 yield from step(a + 1, left[:k] + left[k + 1 :])
                 placed[j] = t
 

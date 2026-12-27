@@ -148,7 +148,7 @@ def _completed(old, group):
     used = set()
     for x, y, w, h, q in old:
         for j, (u, v, a, b, grade) in enumerate(group):
-            if not (u <= x < u+a and v <= y < v+b):
+            if (x, y) != (u, v):
                 continue
             if j in used or (q and q != grade) or (w and (x,y,w,h) != (u,v,a,b)):
                 return False

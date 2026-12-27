@@ -23,7 +23,7 @@ def totals(value, minimum=1, upper=CAPACITY, floor=0, ceiling=math.inf):
 
 
 def amounts(tiles, facts, closed=""):
-    """Only use observed coverage. A dashed mark need not be the top left."""
+    """A marker fixes the top left but guarantees only one occupied cell."""
     value = float(facts[8002])
     if not math.isfinite(value) or value <= 0:
         raise ValueError("全箱每格均价待复核")

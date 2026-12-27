@@ -95,6 +95,7 @@ def extract(path):
     replay=journal.replay(path,True)
     if replay['end']=='interrupted':return
     previous_frame=None
+    repeat_hits={}
     venues=set();conflict=False;tagged=False
     stages={};last=None;observations={};rounds=set();initiator=None;inventory=None
     for x in replay['rows']:
@@ -109,6 +110,8 @@ def extract(path):
             if o.get('inventory'):inventory=o['inventory']
             continue
         if x['phase'] not in ('buy','lot','pub','bid'):continue
+        if m.get("repeatBox") and not m.get("transition"):
+            repeat_hits[f'{r}/{x["phase"]}']=dict(m["repeatBox"],t=x["t"],cap=m.get("cap"))
         rounds.add(r)
         if m.get('initiator'):initiator=m['initiator']
         reveal = Reveal.recorded(s)
@@ -152,6 +155,7 @@ def extract(path):
                 rounds=sorted(rounds),lastRoundStates=observations,stages=stages,initiator=initiator,
                 eligible=eligible,receipt=rec if checked(rec) else None,inventory=inventory)
 
+    if repeat_hits:obj["repeatHits"]=repeat_hits
     if tagged:
         room=next(iter(venues)) if not conflict and len(venues)==1 else None
         rules=VENUES.get(room)
@@ -214,6 +218,7 @@ class Coverage:
     """One historical vote per match and round/stage. Dirichlet(2,16,2)."""
     def __init__(self,rules=PUBLIC):
         self.rules=rules
+        self.repeat_index=None
         from item_prior import Ledger
         from valuation.order import TailHistory
         self.rival_history={}
@@ -236,6 +241,7 @@ class Coverage:
             from game_rules import WEALTHY, GRADES
             if self.rules==WEALTHY:
                 from stock import amount
+                if self.repeat_index is not None:self.repeat_index.learn(obj,review)
                 items=obj["stock"]["items"]
                 self.hybrid_rows[obj["id"]]=tuple(sum(i["q"]==q for i in items) for q in GRADES)+(sum(i["w"]*i["h"] for i in items),amount(obj))
         clean=not review.get("conflicts")
@@ -277,6 +283,10 @@ class Coverage:
             self.counts[key][outcome]+=1
             if partial:self.partial[key]+=1
     def train_before(self,folder,game):
+        from game_rules import WEALTHY
+        if self.rules==WEALTHY:
+            from repeat_box import load
+            self.repeat_index=load(game)
         for path in sorted((folder/'rounds').glob('*.json')):
             if path.stem>=game or not journal.NAME.fullmatch(path.stem) or path.is_symlink():continue
             try:

@@ -5,7 +5,7 @@ from functools import lru_cache
 from random import Random
 from bisect import bisect_right
 import numpy as np
-from grid_geometry import W, H, FULL, rect, free_mask
+from grid_geometry import W, H, FULL, rect, free_mask, starts_at
 from game_rules import GRADES
 from clue_limits import count_limits
 def vacancies(tiles):
@@ -120,7 +120,7 @@ def _marker_graph(layout, marks, available, tilt):
     for pos, options in enumerate(ORIGINS):
         for shape, bits in options:
             marker = bits & required
-            if marker not in labels or bits & ~available:
+            if not starts_at(bits, marker) or bits & ~available:
                 continue
             grade, category = labels[marker]
             pool = layout.pool(grade, category, SHAPES[shape])
@@ -655,7 +655,7 @@ class Layouts:
                         rest_area=remaining_area[g]-w*h
                         if rest_area<0 or not (self.areas(g,remaining_count[g]-1)>>rest_area&1):continue
                     bits=positions(f,w,h)
-                    if x is not None:bits&=covers(x,y,w,h)
+                    if x is not None:bits&=1<<(x+y*W)
                     if not bits:continue
                     if packed and x is None and f&interior:
                         # Place the next unknown at the first unfilled gap

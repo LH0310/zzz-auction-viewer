@@ -26,7 +26,29 @@ def v(a):return round(a*S)
 def box(x,y,r,b):return v(x),v(y),v(r)-1,v(b)-1
 def chart_view(x):
     h=x.get('hist') or {}
-    return dict(x,hist=h['plot']) if h.get('plot') else x
+    plot=h.get('plot')
+    if not plot:return x
+    return dict(x,hist=plot,q=plot.get('q',x.get('q')))
+
+
+def chart_fraction(hist, price):
+    start=hist['start']
+    width=hist['step']*len(hist['mass'])
+    tail=hist.get('tail')
+    if tail and price>tail[0]:
+        extra=price-tail[0]
+        price=tail[0]+extra/(1+extra/(hist['step']*len(tail)))
+    return (price-start)/width
+
+
+def chart_edge(hist, index):
+    tail=hist.get('tail')
+    n=len(hist['mass'])
+    if tail:
+        linear=n-len(tail)
+        if index>=linear:
+            return tail[index-linear] if index<n else None
+    return hist['start']+index*hist['step']
 
 
 def show_bid_goal(x):
@@ -37,6 +59,9 @@ def show_bid_goal(x):
 
 def chart_span(x):
     h=x.get('hist') or {}
+    # The projected price scale also fixes the pixel width in the final bid.
+    axis=h.get('plot') or h
+    if axis.get('fixed') or axis.get('tail'):return 184
     if x.get('phase')=='bid':return 290
     return 184 if x.get('uiBoard') or 'below' in h or 'plot' in h else 290
 
@@ -184,6 +209,9 @@ class DensityMotion:
             self.__init__()
             old = None
         hist = x.get('hist') or {}
+        if hist.get('fixed') and not any(hist['mass']):
+            self.__init__()
+            return
         if not hist.get('density') or not x.get('q'):
             if 'point' in hist:
                 self.__init__()
@@ -539,7 +567,9 @@ class HUD(Paint):
         elif mode=='go' and rush.get('take'):
             self.tag('可考虑抢拍',YELLOW,98)
             self.txt(128,59,'费用 '+wan(rush['fee']),22,YELLOW,'bold',165,'l',True,.5,True)
-            reason='相对等待预计 '+signed(rush.get('delta'))+' 币'
+            timing=rush.get('hourly')
+            reason=(f"单局差 {rush['delta']/10000:+.2f} 万 · 时间价值 {timing['timeValue']/10000:.2f} 万"
+                    if timing else '相对等待预计 '+signed(rush.get('delta'))+' 币')
         else:
             color=YELLOW if mode in ('go','read','done') else RED if mode=='stop' or title=='停手' else WHITE
             self.stripe(16,48,2,color,21)
@@ -623,7 +653,7 @@ class HUD(Paint):
             label=f'第 {j+1} 行 {i+1} 列   '+((grade+' 级') if grade else '品质未知')
             label+='   '+(f'{w}×{h}' if w else '尺寸待确认')+'   '+(cat or '品类未知')
             detail='区域待分格' if region else '未锁定具体藏品'
-            if not w and not region:detail='虚线仅表示覆盖此格，藏品尺寸未知'
+            if not w and not region:detail='虚线标出藏品左上角，尺寸未知'
             if pin:detail=pin['name']+'   ·   锁价 '+cash(pin['price'])+' 币'
         elif focus:
             label=f'第 {focus[1]+1} 行 {focus[0]+1} 列   尚未看到藏品'
@@ -765,12 +795,17 @@ class HUD(Paint):
                 self.txt(329,84,'正在补算货值' if x.get('refining') else '等待可靠读数' if x.get('phase') else '等待拍卖画面',16,ASH,'bold',275)
                 self.txt(329,111,'已读到线索，正在增加样本' if x.get('refining') else '线索读稳后显示概率分布' if x.get('phase') else '可拖动面板，右键打开设置',12,ASH)
             return
-        if mapped and not x.get('uiBoard') and 'below' in hist:
-            self.txt(525,54,'横轴范围',11,ASH,'bold',90)
-            self.txt(525,79,wan(hist['start']),12,WHITE,'bold',90)
-            self.txt(525,102,'至 '+wan(hist['start']+hist['step']*len(hist['mass'])),12,WHITE,'bold',90)
         mass=hist['mass'];n=len(mass);peak=max(mass) or 1
         start,step=hist['start'],hist['step'];lo,_,med,hi=q
+        tail=hist.get('tail')
+        fixed=hist.get('fixed') or bool(tail)
+        side=fixed and (x.get('phase')=='bid' or not x.get('uiBoard'))
+        if side:
+            self.txt(525,51,'中间 80%',11,ASH,'bold',90)
+            self.txt(525,74,wan(lo),13,WHITE,'bold',90)
+            self.txt(525,94,'至 '+wan(hi),13,WHITE,'bold',90)
+            if risk and x.get('phase')=='bid':
+                self.txt(525,114,'回本 '+pct(risk.get('cover')),11,AQUA,'bold',90)
         cut=(risk or {}).get('threshold')
         progress=x.get("progress")
         stage="中位"
@@ -790,32 +825,40 @@ class HUD(Paint):
             self.txt(356,51,median_label(med),14 if mapped else 16,WHITE,'bold',83 if mapped else 109,'l',True,.5)
         if pending:
             if not floor:self.txt(325+span,51,'仅参考',11.5,YELLOW,'bold',65,'r')
-        elif mapped:
+        elif mapped and not (fixed and x.get('phase')=='bid'):
             extra=('回本 '+pct(risk.get('cover'))) if risk else ('已读 '+str(len(x.get('uiBoard') or [])))
             if progress and not risk and progress.get("batches"):
                 extra=str(progress["batches"])+" 批"
             if '_delta' not in x:
                 self.txt(510,51,extra,11.5,AQUA,'bold',70,'r')
-        elif risk:
+        elif not mapped and risk:
             self.txt(612,51,'回本概率  '+pct(risk.get('cover')),13,AQUA if risk.get('cover',0)>=.5 else YELLOW,'bold',142,'r')
-        elif '_delta' not in x:self.txt(612,51,'80%   '+wan(lo)+' – '+wan(hi),12.5,ASH,'bold',143,'r')
+        elif not mapped and '_delta' not in x:self.txt(612,51,'80%   '+wan(lo)+' – '+wan(hi),12.5,ASH,'bold',143,'r')
         if '_delta' in x and not pending and not risk and hot is None:
             delta=x['_delta']
             label=('+' if delta>0 else '')+wan(delta) if delta else '持平'
-            self.txt(510 if mapped else 612,51,label,11.5,'#a8daff','bold',70 if mapped else 115,'r')
+            width=43 if fixed and x.get('phase')=='bid' else 70 if mapped else 115
+            self.txt(510 if mapped else 612,51,label,11.5,'#a8daff','bold',width,'r')
+        axis=hist
         if '_axis' in x:
             axis,(lo,_,med,hi)=x['_axis']
             start,step=axis['start'],axis['step']
+        def fraction(price):
+            return chart_fraction(axis,price)
         active=min(n-1,int(n*hot)) if hot is not None else -1
+        if tail:
+            edge=325+span*fraction(tail[0])
+            self.rect(edge,63,325+span,104,'#21242a')
+            for y in range(64,104,5):self.rect(edge,y,edge+1,y+2,'#737a87')
         if hist.get('density') or 'point' in hist:
             if active>=0:
                 self.rect(325+span*active/n,62,325+span*(active+1)/n,104,'#505054',2)
             if 'point' in hist:
-                at=325+span*(hist['point']-start)/(step*n)
+                at=325+span*fraction(hist['point'])
                 self.rect(at-2,66,at+2,104,AQUA if cut is None or hist['point']>=cut else ASH)
             else:
                 motion=x.get('_motion')
-                self.density(motion[0] if motion else hist['density'],span,None if cut is None else (cut-start)/(step*n))
+                self.density(motion[0] if motion else hist['density'],span,None if cut is None else fraction(cut))
                 if motion and motion[2]:
                     _,ghost,alpha=motion
                     prior,edge=density_masks(ghost,span)
@@ -840,24 +883,34 @@ class HUD(Paint):
         if lo < hi and 'point' not in hist:
             # Draw the central interval first so median and cost win exact ties.
             for bound in (lo,hi):
-                if start <= bound <= start+step*n:
-                    at=325+span*(bound-start)/(step*n)
+                if 0 <= fraction(bound) <= 1:
+                    at=325+span*fraction(bound)
                     self.rect(at-.5,66,at+.5,104,'#bcc5d1')
         for pos,col in ((med,WHITE),(cut,YELLOW)):
-            if pos is None or not start<=pos<=start+step*n:continue
-            at=325+span*(pos-start)/(step*n)
+            if pos is None or not 0<=fraction(pos)<=1:continue
+            at=325+span*fraction(pos)
             if col==WHITE:
                 for i in range(65,104,6):self.rect(at-1,i,at+1,i+3,col)
             else:self.rect(at-1,64,at+1,105,col)
             self.poly([(at-4,60),(at+4,60),(at,65)],col)
         if x.get('_cursor') and hist.get('density'):
             price,pulse=x['_cursor']
-            self.track_median(x['_motion'][0],span,(price-start)/(step*n),pulse)
-        self.axis_labels(start,start+step*n,lo,hi,span)
+            self.track_median(x['_motion'][0],span,fraction(price),pulse)
+        if fixed:
+            # These tick values never move with the percentile guides.
+            end=tail[0] if tail else start+step*n
+            ticks=hist.get('ticks') or [start+(end-start)*i/4 for i in range(5)]
+            for price in ticks:
+                align='l' if price==start else 'r' if price==end and not tail else 'c'
+                self.txt(325+span*fraction(price),114,f'{price/10000:g}',11.5,ASH,'bold',32,align)
+            if tail:self.txt(325+span,114,'压缩',10,'#a8daff','bold',22,'r')
+        else:
+            self.axis_labels(start,start+step*n,lo,hi,span)
         if active>=0:
             # Keep the readout inside the plot, away from the hovered bin.
-            a=start+step*active
-            tip=wan(a)+'–'+wan(a+step)+'  '+pct(mass[active])
+            a,b=chart_edge(hist,active),chart_edge(hist,active+1)
+            interval='≥ '+wan(a) if b is None else wan(a)+'–'+wan(b)
+            tip=interval+'  '+pct(mass[active])
             if not mapped:
                 tip+='  累计 '+pct(min(1,hist.get('below',0)+sum(mass[:active+1])))
             width=min(span-6,math.ceil(face('bold',v(11)).getlength(tip)/S)+12)
@@ -910,6 +963,10 @@ class HUD(Paint):
             trials=[(names[k],j['net']) for k,j in z['plans'].items()]
             a='现在抢相对等待 '+signed(z['delta'])+' 币　·　对手变化 '+signed(z['range'][0])+' 至 '+signed(z['range'][1])
             b='抢拍费 '+cash(z['fee'])+' 币　·　'+('两种选择接近' if z.get('close') else z.get('label',''))
+            if z.get('hourly'):
+                timing=z['hourly']
+                a=f"现在抢相对{names[timing['alternative']]} · 单局差 {z['delta']/10000:+.2f} 万 · 省约 {timing['secondsSaved']:.0f} 秒"
+                b=f"每小时 {timing['hourlyRate']/10000:.1f} 万 · 时间折合 {timing['timeValue']/10000:.2f} 万 · 计时后 {timing['scoreDelta']/10000:+.2f} 万"
         else:
             trials=[]
             a='   ·   '.join((x.get('receipts') or x.get('facts') or [])[-2:]) or (update or {}).get('text') or '暂无已确认的线索'
@@ -963,7 +1020,7 @@ class HUD(Paint):
                 self.txt(19,183,'本局记录',15,YELLOW,'bold',198,'l',True,.5)
                 self.txt(19,213,'可在详情中选择已保存的对局，查看当时的估值和建议。',13,WHITE,'bold',586)
         advance=x.get('continuation')
-        if advance and x.get('phase') in ('buy','lot','pub'):
+        if advance and x.get('phase') in ('buy','lot','pub') and not (z and z.get('hourly')):
             source='自动' if advance['auto'] else '手动'
             b=f"{source} · 二进三 {pct(advance['p23'])}   三进四 {pct(advance['p34'])}"
             if x.get('round') in (1,2):b+='   二进四 '+pct(advance['both'])
@@ -1054,6 +1111,11 @@ def secondary(x):
     z=x.get('rush')
     if z and z.get('close') and not x.get('partial'):
         sub=f"抢拍与等待接近 · 现在抢 {z['delta']:+,} 币"
+    if z and z.get('hourly') and not (x.get('partial') or x.get('subsetNote') or x.get('anchors')):
+        timing=z['hourly']
+        verdict='两种选择接近' if z.get('close') else '取决于对手跟价' if z.get('sensitive') else z['label']
+        label='' if z.get('take') and verdict==z['label'] else verdict+' · '
+        sub=f"{label}现在抢省约 {timing['secondsSaved']:.0f} 秒 · 计时后 {timing['scoreDelta']/10000:+.2f} 万"
     if x.get('layoutApproximation'):sub+=' · 分组近似'
     elif x.get('gridNote'):sub+=' · 标记待核'
     if phase=='pub' and fact and fact.get('source')=='buy' and fact.get('round')==x.get('round'):

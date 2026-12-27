@@ -196,26 +196,15 @@ class OpenSlots(Slots):
         self.open_quality = pilot.quality
         self.closed_grades = set()
         self.source = layout
-        self.markers = {t["x"]+12*t["y"]: (t.get("q"), t.get("c"))
-                        for t in tiles if not t.get("w")}
-        self.cover = {}
+        self.marked_grades = {t["x"] + 12*t["y"]: t["q"]
+                              for t in tiles if not t.get("w") and t.get("q")}
 
     def pool(self, loc, j, freeze):
         if loc in self.pins:
             return (self.pins[loc],)
         g, c, w, h, _ = self.source.items[j]
-        grade = g if loc in self.pilot.known else None
+        grade = g if loc in self.pilot.known else self.marked_grades.get(loc)
         cat = self.labels.get(loc, c if freeze else None)
-        if self.markers and loc not in self.pilot.known:
-            cell = (loc, w, h)
-            if cell not in self.cover:
-                hits = [self.markers[p] for dy in range(h) for dx in range(w)
-                        if (p := loc + 12*dy + dx) in self.markers]
-                if len(hits) > 1:
-                    raise Limit
-                self.cover[cell] = hits[0] if hits else (None,None)
-            grade, label = self.cover[cell]
-            cat = label or cat
         key = grade, cat, w, h
         if key not in self.pools:
             choices = tuple(

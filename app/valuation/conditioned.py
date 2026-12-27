@@ -16,7 +16,7 @@ from random import Random
 
 import numpy as np
 from game_rules import GRADES
-from grid_geometry import FULL, W, packed_prefix
+from grid_geometry import FULL, W, packed_prefix, starts_at
 
 from .counts import normalized, quantile_grid
 from .constraints import MAX_SUM_UNITS
@@ -632,9 +632,8 @@ def propose(
     *, empty_sizes=(),
 ):
     """Return (paths, weights) with the displayed size likelihood paid once."""
-    # A category point occupies some cell of one item; its length and
-    # origin are latent. Place it back into the free mask, then require the
-    # covering footprint to use that category's restricted catalogue.
+    # Return each marker to the free mask. Only a rectangle starting
+    # there may consume it, using the marker's catalogue restrictions.
     markers = {1 << (x + W * y): (q, cat) for q, cat, x, y, wh in need if not wh}
     need = [r for r in need if r[-1]]
     required = sum(markers)
@@ -673,7 +672,7 @@ def propose(
         visible = foot & required
         if not visible:
             return s
-        if visible not in markers:
+        if not starts_at(foot, visible):
             return None
         return s + len(SHAPES) * categories[markers[visible]]
 

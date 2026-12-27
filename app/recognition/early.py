@@ -1,5 +1,7 @@
 """Parse the visible rush fee only if both crops and the button agree."""
 
+import re
+
 from game_rules import MAX_RUSH_READING
 
 
@@ -17,5 +19,13 @@ def observe_fee(words, bright, money, maximum=MAX_RUSH_READING):
         or not 1000 <= fee <= maximum
     ):
         return None
-    cash = money(wallet) if wallet[1] >= 0.80 else None
+    # The wallet can grow beyond eight digits. Keep prices, bids and fees
+    # on their existing parser and bounds. Never accept a wallet suffix.
+    cash = None
+    if wallet[1] >= 0.80:
+        raw = wallet[0].strip().replace("，", ",").replace(".", ",")
+        if re.fullmatch(r"[1-9][0-9]{2,9}|[1-9][0-9]{0,2}(?:,[0-9]{3})+", raw):
+            digits = raw.replace(",", "")
+            if len(digits) <= 10:
+                cash = int(digits)
     return (fee, cash)

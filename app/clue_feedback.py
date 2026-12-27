@@ -66,13 +66,8 @@ def quality(entry, post, facts, reader=None):
 
 
 def present(item, tiles):
-    def covers(t):
-        return 0 <= item["x"] - t["x"] < (t.get("w") or 1) and 0 <= item["y"] - t["y"] < (
-            t.get("h") or 1
-        )
-
     return any(
-        covers(t) and all(t.get(k) == item[k] for k in ("q", "c", "w", "h", "itemId") if k in item)
+        all(t.get(k) == item[k] for k in ("x", "y", "q", "c", "w", "h", "itemId") if k in item)
         for t in tiles
     )
 

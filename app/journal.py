@@ -146,6 +146,8 @@ class Journal:
             self.coverage = self.by_venue[rules.name] = ledger
             current.audit["openingMs"] = elapsed
             current.position_model = getattr(target, "position_model", None)
+            current.repeat_index=getattr(target,"repeat_index",None)
+            current.hourly_rate = getattr(target, "hourly_rate", None)
             for name in ("bank", "bias", "opponents", "rates", "room_values"):
                 setattr(current, name, getattr(target, name))
             current.sync_reach()
@@ -164,6 +166,9 @@ class Journal:
             self.by_venue[rules.name]=ledger
         self.coverage=c=self.by_venue[rules.name]
         if reader is None:return
+        from decision.hourly import load as load_rate
+        reader.repeat_index=c.repeat_index
+        reader.hourly_rate=load_rate(self.folder,self.id) if rules==WEALTHY else None
         reader.position_model=None
         reader.bias=c.bias.predictive(self.id)
         reader.opponents=c.market.before(self.id)
@@ -180,7 +185,6 @@ class Journal:
             from valuation.box_law import bind as bind_law
             bind_law(reader.bank,c.items,self.id,rules.name)
             reader.bank.tail_history=c.tails.before(self.id)
-            from game_rules import WEALTHY
             reader.bank.clue_paths = tuple(c.clue_paths[k] for k in sorted(c.clue_paths)
                                            if k[:15] < self.id[:15])[-96:]
             reader.bank.__dict__.pop("empirical_prior", None)
@@ -265,6 +269,8 @@ class Journal:
                        reach=reader.reach,observed=reader.audit,room=reader.room,
                        issue=reader.issue,facts=dict(reader.facts),closed=reader.skill.closed,
                        tiles=reader.tiles)
+            if getattr(reader,"repeat_index",None) is not None:
+                state["repeatBoxes"]=len(reader.repeat_index.boxes)
             post = getattr(reader, "p", None) or {}
             if post.get("layoutRecovery"):
                 state["layoutRecovery"] = post["layoutRecovery"]

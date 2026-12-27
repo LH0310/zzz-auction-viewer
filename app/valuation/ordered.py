@@ -11,7 +11,7 @@ from random import Random
 
 import numpy as np
 from game_rules import GRADES
-from grid_geometry import FULL, H, W, packed_prefix, rect
+from grid_geometry import FULL, H, W, packed_prefix, rect, starts_at
 
 from .venue import SHAPES
 
@@ -299,8 +299,7 @@ def plan(
         j in remaining_area or exact.get(GRADES[j]) == observed[j] for j in range(d, 5)
     ):
         target = (FULL ^ free).bit_count() + sum(remaining_area.values())
-    # A marker constrains the covering object, not the origin of a 1x1.
-    # An uncoloured solid outline instead fixes the entire footprint.
+    # Markers fix the origin. Solid outlines also fix the entire footprint.
     required = sum(bits for bits, *_ in markers)
 
     @lru_cache(None)
@@ -309,7 +308,7 @@ def plan(
         if len(touched) != 1:
             return {}
         foot, g, c, solid = touched[0]
-        if solid and bits != foot:
+        if not (bits == foot if solid else starts_at(bits, foot)):
             return {}
         return {
             k: pool[0]

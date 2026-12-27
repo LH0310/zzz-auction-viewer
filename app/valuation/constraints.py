@@ -149,20 +149,17 @@ class Plan:
                     weights *= matches_top_cell(bank, at, t["topCell"], t.get("c"), t.get("topAxes", "v"))
                 if "itemId" in t:
                     weights *= ((at == t["x"] + 12*t["y"]) & (bank.ids == t["itemId"])).any(1)
+                elif not t.get("region") and (not t.get("w") or t.get("dashed")):
+                    # Recheck after price conditioning and catalogue redraws.
+                    hit = at == t["x"] + 12*t["y"]
+                    if t.get("q"):
+                        hit &= bank.q == GRADES.index(t["q"]) + 1
+                    if t.get("c"):
+                        hit &= bank.c == CATS.index(t["c"]) + 1
+                    weights *= (hit & (bank.v > 0)).any(1)
                 elif categories and t.get("c") in categories:
-                    # Equal totals alone would allow a replacement elsewhere.
                     code = CATS.index(t["c"]) + 1
-                    if t.get("w") and not t.get("dashed"):
-                        weights *= ((at == t["x"] + 12*t["y"]) & (bank.c == code)).any(1)
-                    else:
-                        # A marker can occupy any cell within the rectangle.
-                        from game_rules import ITEMS
-                        rows, cols = np.nonzero((at>=0) & (bank.c==code))
-                        xy = at[rows,cols].astype(int)
-                        sizes = np.asarray([i[2:4] for i in ITEMS])[bank.ids[rows,cols]]
-                        dx,dy = t["x"]-xy%12,t["y"]-xy//12
-                        valid = (dx>=0)&(dy>=0)&(dx<sizes[:,0])&(dy<sizes[:,1])
-                        weights *= np.bincount(rows[valid],minlength=len(weights))>0
+                    weights *= ((at == t["x"] + 12*t["y"]) & (bank.c == code)).any(1)
         return weights
 
     def describe(self, post, method):
@@ -455,15 +452,7 @@ class Slots:
         g, c, w, h, _ = self.layout.items[j]
         key = (loc if self.labels else None, g, c if freeze else None, w, h)
         if key not in self.pools:
-            labels = {
-                self.labels[p]
-                for dy in range(h)
-                for dx in range(w)
-                if (p := loc + 12 * dy + dx) in self.labels
-            }
-            if len(labels) > 1:
-                raise ValueError("同一轮廓内有冲突品类")
-            cat = next(iter(labels), c if freeze else None)
+            cat = self.labels.get(loc, c if freeze else None)
             rows = self.layout.pool(g, cat, (w, h))
             if not rows:
                 raise ValueError("轮廓与图鉴冲突")

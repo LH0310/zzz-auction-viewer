@@ -15,6 +15,11 @@ class RevealGuard:
         self.window=None;self.started=0.;self.ready=False;self.portraits=0
         self.supported={};self.pending=Observations();self.disputed=set()
 
+    def backs(self,grade,foot):
+        # Lowest set bit is the top-left cell, including for a one-cell marker.
+        return any(g==grade and m&foot==m and (m&-m)==(foot&-foot)
+                   for g,m in self.supported)
+
     def entering(self,phase,r,portrait_ok,now):
         # Only the new skill transition is affected. Never delay a final bid.
         if self.window!=(phase,r):
@@ -38,12 +43,11 @@ class RevealGuard:
                 kept.append(t);continue
             foot=mask(t)
             code=(grade,foot)
-            # Match by physical coverage, so a verified dashed clue can later
-            # be expanded without authorizing a different rare elsewhere.
-            backed=any(g==grade and m&foot==m for g,m in self.supported)
+            backed=self.backs(grade,foot)
             glyph=bool(t.get('c') and bounds(grade,t['c'],t.get('w'),t.get('h')))
             signal=shows_grade(source,grade)
-            previous=next((p for p in known if p.get('q')==grade and mask(p)&foot),None)
+            previous=next((p for p in known if p.get('q')==grade
+                           and (p['x'],p['y'])==(t['x'],t['y'])),None)
             if previous and (backed or previous.get('c')):
                 kept.append(t);continue
             # The previous round may have ended before the viewer attached.
@@ -64,7 +68,7 @@ class RevealGuard:
         for t in known:
             g=t.get('q')
             if g not in ('S','Z') or t.get('c'):continue
-            if not any(q==g and m&mask(t)==m for q,m in self.supported):
+            if not self.backs(g,mask(t)):
                 self.disputed.add((g,mask(t)))
         if blocked:audit['unverified_rare']=blocked
         return kept

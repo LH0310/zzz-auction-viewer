@@ -23,7 +23,10 @@ def checked(tiles):
     """Colour alone does not establish the boundaries inside a connected patch."""
     result=[]
     for raw in tiles:
-        t=dict(raw);q,c,w,h=(t.get(k) for k in ('q','c','w','h'))
+        t=dict(raw)
+        if t.pop('dashed',False):
+            t.pop('w',None);t.pop('h',None)
+        q,c,w,h=(t.get(k) for k in ('q','c','w','h'))
         if bounds(q,c,w,h) is None:
             if c and bounds(q,None,w,h) is not None:
                 # An incompatible icon cannot poison an otherwise usable outline.
@@ -45,8 +48,7 @@ def interval(tiles):
     return [low,high]
 
 def combine(previous,visible):
-    """A missing marker cannot delete a confirmed observation. A larger
-    footprint may absorb an anchor but two known rectangles may not overlap."""
+    """A dashed marker fixes the origin. A later outline may supply its size."""
     merged=[dict(t) for t in previous]
     free_mask(visible)
     for raw in visible:
@@ -56,9 +58,10 @@ def combine(previous,visible):
             merged.append(item);continue
         if len(overlap)!=1:raise ValueError('一条轮廓覆盖多件藏品')
         j=overlap[0];known=merged[j]
-        if known.get('w') and item.get('w') and mask(known)!=foot:
+        if ((known['x'],known['y'])!=(item['x'],item['y']) or
+            (known.get('w') and item.get('w') and mask(known)!=foot)):
             raise ValueError('新旧轮廓尺寸冲突')
-        if known.get('w') and not item.get('w'):item.update(x=known['x'],y=known['y'],w=known['w'],h=known['h'])
+        if known.get('w') and not item.get('w'):item.update(w=known['w'],h=known['h'])
         for key in ('q','c'):
             if known.get(key) and item.get(key) and item[key]!=known[key]:
                 raise ValueError('同一藏品的品质或品类待核对')
@@ -127,7 +130,8 @@ def reconcile(base,visible):
             if len(group)==1 and group[0].get('c') and not prev.get('c'):
                 t=group[0]
                 if bounds(prev.get('q'),t['c'],prev['w'],prev['h']):
-                    fresh.append(dict(x=t['x'],y=t['y'],c=t['c']))
+                    # This is a fragment of a solid glyph on the old outline.
+                    fresh.append(dict(x=prev['x'],y=prev['y'],c=t['c']))
     for item in list(fresh):
         if not item.get('w'):continue
         area=mask(item)

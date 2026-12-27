@@ -123,6 +123,7 @@ def inner_glyphs(marks,art):
         inside=[p for p in result if mask(p)&area]
         if len(inside)!=1:continue
         p=inside[0]
+        if not p.get('w') or p.get('dashed'):continue
         if not p.get('c') or p.get('q') in ('S','Z') or mask(p).bit_count()!=1:continue
         if t.get('c') and t['c']!=p['c']:continue
         if not bounds(t['q'],p['c'],t['w'],t['h']):continue

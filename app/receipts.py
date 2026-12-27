@@ -110,7 +110,8 @@ class CategoryVotes:
                 old=self.base[j]
                 if old.get('region') or old.get('c'):continue
                 if not bounds(old.get('q'),cat,old.get('w'),old.get('h')):continue
-                # A glyph may be read in the centre of a larger known footprint.
+                # Solid glyph fragments can be centred. Dashed clues fix the origin.
+                if (not item.get('w') or item.get('dashed')) and pos!=(old['x'],old['y']):continue
                 # A newly merged region spanning two distinct objects is unsafe.
                 if item.get('w') and any(self.cells.get((x,y))!=j
                     for x in range(pos[0],pos[0]+item['w']) for y in range(pos[1],pos[1]+item['h'])):continue
@@ -130,8 +131,7 @@ class CategoryVotes:
 
 
     def confirmed_count(self, tiles):
-        from recognition.evidence import mask
-        return sum(any(t.get('c')==cat and mask(t)&(1<<(x+12*y)) for t in tiles)
+        return sum(any(t.get('c')==cat and (t['x'],t['y'])==(x,y) for t in tiles)
                    for (x,y),cat in self.locked.items())
 
     def recheck(self, tiles, marks):
@@ -146,7 +146,7 @@ class CategoryVotes:
             hit=next((t for t in out if mask(t)&pos),None)
             if hit is None:
                 out.append(dict(x=x,y=y,c=cat))
-            elif not hit.get('c') and not hit.get('region') and bounds(
+            elif (hit['x'],hit['y'])==(x,y) and not hit.get('c') and not hit.get('region') and bounds(
                 hit.get('q'),cat,hit.get('w'),hit.get('h')):
                 hit['c']=cat
             else:continue

@@ -6,7 +6,7 @@ from math import comb
 from random import Random
 import numpy as np
 from game_rules import GRADES
-from grid_geometry import W, FULL, rect, packed_prefix
+from grid_geometry import W, FULL, rect, packed_prefix, starts_at
 from .conditioned import Budget, Grades, grade_totals
 from .counts import CountPrior, normalized
 from .price_guide import Particles
@@ -148,7 +148,7 @@ def propose(
         hit = bits & required
         if not hit:
             return s
-        if hit not in marks:
+        if not starts_at(bits, hit):
             return None
         return s + len(SHAPES) * mids[marks[hit]]
 

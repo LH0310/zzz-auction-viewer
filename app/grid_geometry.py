@@ -12,6 +12,14 @@ def rect(x, y, w, h):
     return sum(((1 << w) - 1) << (x + W * j) for j in range(y, y + h))
 
 
+def starts_at(footprint, marker):
+    """Row-major masks. A rectangle may touch only its own top-left marker.
+
+    A multi-bit intersection with the set of markers always fails.
+    """
+    return marker == (footprint & -footprint)
+
+
 def free_mask(tiles):
     free = FULL
     for t in tiles:

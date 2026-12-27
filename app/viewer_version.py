@@ -1,8 +1,10 @@
 """Build identity stays numeric for log readers and local upgrades."""
 import re
 
-BUILD = 194
-PUBLIC_VERSION = "v1.1.0"
+PUBLIC_VERSION = "v1.2.0"
+# Numeric compatibility key for legacy logs, derived only from the public release.
+_major, _minor, _patch = map(int, (PUBLIC_VERSION or "v0.0.0")[1:].split("."))
+BUILD = _major * 10000 + _minor * 100 + _patch
 VERSION = f"v{BUILD}"
 JOURNAL_VERSION = f"{BUILD}.0"
 _REVISION = "$Format:%H$"

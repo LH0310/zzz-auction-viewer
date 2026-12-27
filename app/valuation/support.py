@@ -12,7 +12,7 @@ import numpy as np
 from game_rules import ITEMS, GRADES, CATS
 from grid_geometry import FULL, free_mask, rect, packed_prefix
 from .constraints import Plan
-from .spatial import positions, choose_bit, covers
+from .spatial import positions, choose_bit
 
 PRICE = tuple(v//50 for *_,v in ITEMS)
 AREA = tuple(w*h for _,_,w,h,_ in ITEMS)
@@ -213,6 +213,9 @@ def witnesses(layout, tiles, facts, closed, *, seconds=.48, cancelled=lambda:Fal
         buckets.setdefault((GRADE[i],w,h),[]).append(i)
     options = [(g,w,h,MASK[ids[0]],sum(weights[i] for i in ids),ids)
                for (g,w,h),ids in buckets.items()]
+    reserved = sum(1 << (x + 12*y) for x,y,_ in anchors)
+    if reserved & ~free or reserved.bit_count() != len(anchors):
+        return []
     paths = []
     for attempt in range(attempts):
         if cancelled() or monotonic()>=deadline or len(paths)>=limit:
@@ -221,21 +224,21 @@ def witnesses(layout, tiles, facts, closed, *, seconds=.48, cancelled=lambda:Fal
             trace.begin()
         drawn = [pair for group in groups for pair in group.draw(rng,weights,trace)]
         drawn.extend((loc,rng.choices(ids,[weights[i] for i in ids])[0]) for loc,ids in other)
-        # An icon marks a covered cell, not necessarily the top left.
-        remaining = free
+        # Reserve all other starts until their own rectangles are drawn.
+        remaining = free & ~reserved
         for x,y,ids in anchors:
+            loc = x + 12*y
+            remaining |= 1 << loc
             opts = []
             for i in ids:
                 if i in used:
                     continue
                 w,h = ITEMS[i][2:4]
-                bits = positions(remaining,w,h) & covers(x,y,w,h)
-                if bits:
-                    opts.append((i,bits))
+                if positions(remaining,w,h) & (1 << loc):
+                    opts.append(i)
             if not opts:
                 break
-            i,bits = rng.choices(opts,[weights[k] for k,_ in opts])[0]
-            loc = choose_bit(bits,rng)
+            i = rng.choices(opts,[weights[k] for k in opts])[0]
             drawn.append((loc,i))
             remaining ^= MASK[i]<<loc
         if remaining==free and anchors:

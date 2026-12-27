@@ -13,7 +13,7 @@ from game_rules import GRADES, ITEMS
 
 from .counts import CountPrior
 from .joint_search import AREA, CAT, EMPTY, GRADE, PRICE, draw, extend, poisson
-from .spatial import covers, free_mask, positions, rect
+from .spatial import free_mask, positions, rect
 from .work import checkpoint
 
 SHAPES = [tuple(t[2:4]) for t in ITEMS]
@@ -41,7 +41,7 @@ def domains(layout, tiles, counts, closed):
             bits = free | (1 << loc)
             choices = {}
             for wh in shapes:
-                m = positions(bits, *wh) & covers(t["x"], t["y"], *wh)
+                m = positions(bits, *wh) & (1 << loc)
                 if m:
                     choices[wh] = m
             marks[j] = choices

@@ -200,12 +200,12 @@ def board(images):
                 if not single_border(patch):
                     t.pop('w',None);t.pop('h',None)
     for t in dotted_categories(images[-1]):
-        # A single dashed category anchors a point. Do not cut an
-        # independently resolved, larger object into separate cells.
+        # A stray interior dash cannot label an independent solid outline.
         container=next((p for p in tiles if p.get('w',1)*p.get('h',1)>1
                   and p['x']<=t['x']<p['x']+p['w'] and p['y']<=t['y']<p['y']+p['h']),None)
         if container is not None and engine=='contour-v2':
-            if not container.get('c'):container['c']=t['c']
+            if (container['x'],container['y'])==(t['x'],t['y']) and not container.get('c'):
+                container['c']=t['c']
             continue
         tiles=[p for p in tiles if not (p['x']<=t['x']<p['x']+p.get('w',1)
                and p['y']<=t['y']<p['y']+p.get('h',1))]

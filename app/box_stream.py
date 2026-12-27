@@ -863,7 +863,6 @@ class Stream:
         self.request = self.latest = self.error = None
         self.extra = deque(maxlen=8)
         self.match = 0
-        self.bounds = None
         self.last = self.changed = 0
         self.wake = threading.Event()
         self.peer = None
@@ -998,7 +997,6 @@ class Stream:
     def request_work(self, reader, evidence, sig, menu):
         self.bidding = reader.phase == "bid"
         self.transition = bool(reader.audit.get("transition"))
-        self.bounds = getattr(getattr(reader, "price_axis", None), "bounds", None)
         key = (self.match, reader.venue, evidence.key)
         # A pending menu first pass may still be running at the bid transition.
         integer_bid = (menu == "first" and self.bidding and reader.venue == WEALTHY.name
@@ -1186,7 +1184,7 @@ class Stream:
                                 preview["progress"] = dict(
                                     batches=0, stable=False, reused=True
                                 )
-                                PriceAxis.prepare(preview, self.bounds)
+                                PriceAxis.prepare(preview, bank.room)
                                 self.latest = generation, preview
                         mix = Mixture(bank.room, model)
                         route = None
@@ -1369,7 +1367,7 @@ class Stream:
                         box["layoutApproximation"] = not route[1]
                     if route[-1]:
                         box["streamPrior"] = len(job[3])
-                    PriceAxis.prepare(box, self.bounds)
+                    PriceAxis.prepare(box, bank.room)
                     if route[2]:
                         box["completeCategories"] = route[2]
                     box["progress"]["categoryWeighted"] = route[3]

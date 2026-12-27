@@ -64,6 +64,10 @@ def check():
     test_templates(r, ref, board, refs)
     assert len(details.page()) > 1000
     print("Reader and panel OK")
+    from repeat_box import load
+    if len(load("99991231-235959").boxes) != 4764:
+        raise ValueError("Historical box catalogue failed verification")
+    print("Historical boxes OK: 4764")
     for room, rules in VENUES.items():
         b = reader.Bank(room=room)
         prior = Ledger().before("99999999-000000", room)

@@ -14,7 +14,7 @@ python\python.exe -I -B runtime_zip.py
 python packaging/build.py runtime.zip geos-3.14.1.tar.bz2 "AuctionViewer-$(python app/viewer_version.py)-win-x64.exe"
 ```
 
-版本来自已提交的 app/viewer_version.py。BUILD 标识内部构建。PUBLIC_VERSION 为 None 时文件名带 dev-，仅供本地测试。正式发布使用 v主.次.补丁，标签与下载文件名使用同一版本。源码包用 git archive 从同一提交生成，以便写入诊断所用的 Git 提交号。
+版本来自已提交的 app/viewer_version.py。正式发布使用 v主.次.补丁，标签与下载文件名使用同一版本。源码包用 git archive 从同一提交生成，以便写入诊断所用的 Git 提交号。
 
 ## 随附声明
 

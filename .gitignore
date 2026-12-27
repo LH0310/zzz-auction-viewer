@@ -236,3 +236,8 @@ runtime/
 !/app/valuation/pressure.py
 !/test_evidence_equivalence.py
 !/test_failure_frames.py
+
+!app/decision/hourly.py
+!app/repeat_box.py
+!app/wealthy-boxes.json
+!test_repeat_box.py

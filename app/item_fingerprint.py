@@ -461,6 +461,7 @@ def merge_art(tiles,art):
         for item in out:
             m=rect(item['x'],item['y'],item.get('w',1),item.get('h',1))
             if not area&m:rest.append(item);continue
+            if (not item.get('w') or item.get('dashed')) and (item['x'],item['y'])!=(t['x'],t['y']):break
             if area&m!=m or (item.get('c') and t.get('c') and item['c']!=t['c']):break
             if item.get('q') in ('S','Z') and item.get('q')!=t.get('q') and not t.get('c'):break
             if item.get('c') and not t.get('c'):

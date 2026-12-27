@@ -41,8 +41,11 @@ def quantiles(x, w, qs=(0.1, 0.5, 0.9)):
 def display_density(values, weights, start, width):
     """Linear binning followed by Gaussian smoothing, for drawing only."""
     intervals = 160
+    if not len(values):
+        return [0] * (intervals + 1)
     x = (values.astype(float) - start) * (intervals / width)
-    left = np.floor(x).astype(int)
+    # A draw exactly on the right edge puts all its weight on the last node.
+    left = np.minimum(np.floor(x).astype(int), intervals - 1)
     fraction = x - left
     grid = np.bincount(left, weights=weights * (1 - fraction), minlength=intervals + 1)
     grid += np.bincount(left + 1, weights=weights * fraction, minlength=intervals + 1)

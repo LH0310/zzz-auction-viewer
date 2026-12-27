@@ -75,8 +75,7 @@ def colours(cells,grades):
     return accepted
 
 def verified_frames(im,grades,decoded,art):
-    # A dashed clue may be inside a known item, but it cannot close a
-    # grade. Retain only solid neural outlines with independent perimeter
+    # A dashed clue cannot close a grade. Require independent perimeter
     # evidence. A verified icon takes precedence over a generic rectangle.
     if not decoded:return []
     from recognition.overlays import rim_ok
@@ -85,7 +84,7 @@ def verified_frames(im,grades,decoded,art):
     for t in art:occupied|=mask(t)
     result=[]
     for t in decoded:
-        if not t.get('w') or t.get('q') not in set(grades) or t.get('region'):continue
+        if not t.get('w') or t.get('dashed') or t.get('q') not in set(grades) or t.get('region'):continue
         if mask(t)&occupied:continue
         if not rim_ok(hsv,t,False):continue
         result.append(dict(t))
@@ -318,7 +317,8 @@ class Progressive:
                 new=next((s for s in solid if mask(s)&foot and not s.get('region')),None)
                 if not new:continue
                 if foot.bit_count()>1 and mask(new)&foot!=foot:continue
-                if ((t.get('q') and t['q']!=new['q']) or
+                if ((t['x'],t['y'])!=(new['x'],new['y']) or
+                    (t.get('q') and t['q']!=new['q']) or
                     (t.get('w') and mask(new)!=foot)):
                     drop.add((t.get('q'),foot));weak.append(t)
             rebuild.extend(weak)

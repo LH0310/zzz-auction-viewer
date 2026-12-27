@@ -338,13 +338,14 @@ def test_full_grade_markers():
                 assert ((src.v[live]==145000) & (src.q[live]==4)).any(1).all()
             else:
                 assert np.allclose(src.signal(key)[live], value, atol=.005, rtol=0)
-        # Confirm the category even where a marked dot is not the origin.
+        # Every marker is the unique origin of an item with matching labels.
         wh = np.array([t[2:4] for t in ITEMS])[src.ids[live]]
         at = post["at"][live].astype(int)
         for mark in marks:
             dx,dy = mark["x"] - at%12, mark["y"] - at//12
             hit = (dx>=0)&(dy>=0)&(dx<wh[:,:,0])&(dy<wh[:,:,1])
             assert (hit.sum(1)==1).all()
+            assert (at[hit] == mark["x"] + 12*mark["y"]).all()
             assert (src.q[live][hit] == GRADES.index(mark["q"])+1).all()
             if mark.get("c"):
                 assert (src.c[live][hit] == CATS.index(mark["c"])+1).all()

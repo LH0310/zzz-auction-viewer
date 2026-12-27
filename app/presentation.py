@@ -1,89 +1,117 @@
 """Serialize a pricing result for the overlay. No screen or strategy access."""
 
+from math import ceil
+
 import numpy as np
-from game_rules import GRADES, ROLES, txt
+from game_rules import GRADES, NEWCOMER_RULES, PUBLIC, ROLES, WEALTHY, txt
 from grid_geometry import free_mask
 from valuation.posterior import distribution, display_density, gap_detail, highest_breakdown, quantiles
 
 
+# Fixed across rounds, games and restarts. These are the linear ranges in coins,
+# independent of bid ceilings and of the samples used for each estimate.
+WEALTHY_TICKS = (3_000_000, 6_000_000, 9_000_000, 12_000_000)
+PRICE_BOUNDS = {
+    PUBLIC.name: (0, 600_000),
+    NEWCOMER_RULES.name: (0, 12_000_000),
+    WEALTHY.name: (WEALTHY_TICKS[0], WEALTHY_TICKS[-1]),
+}
+
+
 class PriceAxis:
-    """One viewport per game. Only the displayed plot uses these bounds."""
+    """Keep display plots separate from the full decision histograms."""
 
-    def __init__(self):
-        self.bounds = None
-        self.samples = []
-        self.cached_plot = None
+    def __init__(self, venue=PUBLIC.name):
+        self.bounds = PRICE_BOUNDS[venue]
+        self.plots = []
 
-    def limits(self, q):
-        lo, _, median, hi = q
-        # Ignore extrema. Even a near-point estimate needs some room.
-        span = max(5000, hi - lo, median * .2)
-        pad = span * .60
-        if self.bounds is None:
-            left, right = max(0, lo - pad), hi + pad
+    @staticmethod
+    def prepare(post, venue):
+        # Use the sampler job's own venue, even if the reader has moved on.
+        bounds = PRICE_BOUNDS[venue or PUBLIC.name]
+        hist = post["_hist"] = distribution(post)
+        post["_projection"] = hist, bounds, PriceAxis.plot(hist, post, bounds)
+
+    @staticmethod
+    def plot(hist, post, bounds):
+        start, knee = bounds
+        v, w = post["v"], post["w"]
+        positive = w > 0
+        values, weights = v[positive], w[positive]
+        if bounds == PRICE_BOUNDS[WEALTHY.name]:
+            # The full plot is linear. Keep out-of-view probability separate
+            # so it neither piles up at the edge nor inflates the visible bins.
+            step = 500_000
+            linear_bins = (knee - start) // step
+            below, above = values < start, values > knee
+            visible = ~(below | above)
+            total = weights.sum()
+            shown, shown_weights = values[visible], weights[visible]
+            bins = np.minimum((shown - start) // step, linear_bins - 1)
+            mass = np.bincount(bins.astype(int), weights=shown_weights, minlength=linear_bins)
+            plot = dict(start=start, step=step, mass=(mass / total).tolist(),
+                        mean=hist["mean"], fixed=True, ticks=list(WEALTHY_TICKS),
+                        below=float(weights[below].sum() / total),
+                        above=float(weights[above].sum() / total))
+            if "point" in hist and start <= hist["point"] <= knee:
+                plot["point"] = hist["point"]
+            else:
+                plot["density"] = display_density(shown, shown_weights, start, knee - start)
+            return plot
+
+        # 20 equal-price bins, then five fixed bins covering [knee, infinity).
+        # An excess d maps to d / (1 + d / width), with no change in slope
+        # at the join. Invert it once here for exact integer hover boundaries.
+        linear_bins, tail_bins = 20, 5
+        step = (knee - start) // linear_bins
+        width = tail_bins * step
+        tail = [knee + ceil(width * j / (tail_bins - j)) for j in range(tail_bins)]
+        bins = (values - start) // step
+        high = values >= knee
+        bins[high] = linear_bins + np.searchsorted(tail[1:], values[high], side="right")
+        mass = np.bincount(bins.astype(int), weights=weights, minlength=linear_bins + tail_bins)
+        plot = dict(start=start, step=step, mass=(mass / mass.sum()).tolist(),
+                    mean=hist["mean"], tail=tail, below=0., above=0.)
+        if "point" in hist:
+            plot["point"] = hist["point"]
         else:
-            left, right = self.bounds
-            margin = (right - left) * .06
-            if lo < left + margin and left:
-                left = max(0, lo - max(pad, 2 * margin))
-            if hi >= right - margin:
-                right = hi + max(pad, 2 * margin)
-            if (left, right) == self.bounds:
-                return self.bounds
-        # Multiples of 20 keep both tick labels and hover bins integral.
-        unit = 20 * 10 ** max(0, int(np.floor(np.log10((right-left)/20))) - 1)
-        self.bounds = (int(left // unit) * unit, int(np.ceil(right / unit)) * unit)
-        return self.bounds
+            coords = values.astype(float)
+            extra = coords[high] - knee
+            coords[high] = knee + extra / (1 + extra / width)
+            plot["density"] = display_density(coords, weights, start, knee - start + width)
+        return plot
 
-    @classmethod
-    def prepare(cls, post, bounds):
-        # The sampler owns this temporary viewport. Only the reader may
-        # expand the current game's axis or install a cached plot.
-        axis=cls()
-        axis.bounds=bounds
-        hist=distribution(post)
-        info=dict(hist=hist,q=post["q"])
-        axis.remember(info,post)
-        axis.project(info)
-        post["_hist"]=hist
-        post["_projection"]=axis.cached_plot
-
-    def remember(self, info, post, retained=()):
-        # The reader can restore a prior public/lot view. Keep the original
-        # weights for those views only, so a wider axis never needs a re-fit.
-        self.samples = [entry for entry in self.samples
-                        if any(cached and cached.get('hist') is entry[0] for cached in retained)]
-        if info.get('hist'):
-            self.samples.append((info['hist'], post['v'], post['w']))
-            prepared=post.get("_projection")
-            if prepared and prepared[0] is info["hist"] and prepared[1]==self.limits(info["q"]):
-                self.cached_plot=prepared
-
-    def project(self, view):
-        h = view.get('hist')
-        if not h or not view.get('q'):
+    def remember(self, info, post, retained=(), *, preview=None):
+        # A fixed axis only needs the small plots for restorable menu views.
+        h = info.get("hist")
+        self.plots = [entry for entry in self.plots if entry[0] is h or
+                      any(view and view.get("hist") is entry[0] for view in retained)]
+        if not h or any(old is h for old, _, _ in self.plots):
             return
-        samples = next((entry for entry in self.samples if entry[0] is h), None)
-        if samples is None:
-            return
-        start, end = self.limits(view['q'])
-        if self.cached_plot and self.cached_plot[0] is h and self.cached_plot[1]==self.bounds:
-            view["hist"] = dict(h,plot=self.cached_plot[2])
-            return
-        _, v, w = samples
-        step = (end-start)//20
-        inside = (v >= start) & (v < end) & (w > 0)
-        values, weights = v[inside], w[inside]
-        mass = np.bincount(((values-start)//step).astype(int), weights=weights, minlength=20)
-        total = w.sum()
-        plot = dict(start=start, step=step, mass=(mass/total).tolist(), mean=h['mean'],
-                    below=float(w[v < start].sum()/total), above=float(w[v >= end].sum()/total))
-        if 'point' in h:
-            plot['point'] = h['point']
+        # A read-only screen can have a more specific estimate than the raw
+        # sampler. Keep its curve and quantiles together, off the decision path.
+        estimate = preview(info, post) if preview else None
+        prepared = post.get("_projection")
+        if prepared and prepared[0] is h and prepared[1] == self.bounds:
+            plot = prepared[2]
         else:
-            plot['density'] = display_density(values, weights, start, end-start)
-        self.cached_plot = h, self.bounds, plot
-        view['hist'] = dict(h, plot=plot)
+            plot = self.plot(h, post, self.bounds)
+        displayed = None
+        if estimate is not None:
+            displayed = self.plot(estimate["_hist"], estimate, self.bounds)
+            displayed["q"] = estimate["q"]
+        self.plots.append((h, plot, displayed))
+
+    def project(self, view, *, preview=True):
+        h = view.get("hist")
+        if not h or not view.get("q"):
+            return
+        for old, plot, displayed in self.plots:
+            if old is h:
+                if preview and displayed and not (view.get('partial') or view.get('subsetNote')):
+                    plot = displayed
+                view["hist"] = dict(h, plot=plot)
+                return
 
 
 def out(mode, title, why, **fields):

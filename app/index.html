@@ -70,6 +70,8 @@ h2 small{font-size:12px;font-style:normal;font-weight:500;margin-left:5px;-webki
 .line b,.tick{font:650 11px var(--font);color:var(--dim);position:absolute;white-space:nowrap}
 .line b{top:-9px;right:calc(100% + 5px)}
 .tick{bottom:-22px;transform:translateX(-50%);pointer-events:none}
+.price-tail{position:absolute;inset:0 0 0 auto;border-left:1px dashed #878fa2;background:#8ec0ff10;pointer-events:none}
+.tick.compressed{right:0;transform:none;color:#a8daff}
 .plots .bar{display:flex;position:relative;align-items:end;flex:1;min-width:0;padding:0 2px;background:none;border:none;box-shadow:none;border-radius:4px}
 .bar span{display:block;width:100%;background:linear-gradient(#ffe96a,#e9981d);border-radius:4px 4px 0 0;box-shadow:inset 0 2px 0 #ffffff45;pointer-events:none}
 .bar.win span{background:linear-gradient(#8cffe3,#209583)}
@@ -239,7 +241,7 @@ summary:after{content:"";width:7px;height:7px;border:solid #eee;border-width:0 2
 <small>橙色表示待核对，黄色表示切换或等待读数。只显示助手实际收到的拍卖格盘。播放时略过长停顿。</small>
 <div id="gridWarning"></div>
 </div></div></section><div id="perGame"></div><div id="archivePlot" hidden></div><div id="timeline"></div><small>时间从开始共享算起。相同状态合并展示，未收到显示回执的模型输出仅供排查。</small></details>
-<details id="guide"><summary>怎样读图</summary><p class="tip">“新增已读”是此次从格盘确认的新信息，重复揭示已知藏品可能没有新增。新线索改变估值时，浅蓝色轮廓短暂显示上一次分布，光点沿曲线移向新中位数。同一局横轴只扩不缩。图外尾部仍计入均值、累计概率和回本概率。曲线越高，附近的候选货值越集中。曲线经过平滑，回本概率和区间概率按原始权重计算。单一货值显示竖线，旧记录保留柱状图。默认显示概率最高的一档，悬停或点击查看各区间概率和累计值。两条浅灰细线标出中间 80% 区间的上下界，白色虚线是中位数。货值中位数描述箱子价值。出价上限默认追求长期收益，可在设置里选择均衡或低波动。货值越不确定，稳健档越倾向于提前停手，可能错过高收益，也可能更常只损失已付费用。上限，按可出价档位给出，可能高于或低于中位数。回本按现价计算，包含持平，计入本局投入和入场费。请自行核对余额、领拍状态和下一档价格。</p><p class="tip warn">程序不会代你点击。第三方辅助可能带来账号风险，是否使用请自行判断。</p></details>
+<details id="guide"><summary>怎样读图</summary><p class="tip">“新增已读”是此次从格盘确认的新信息，重复揭示已知藏品可能没有新增。新线索改变估值时，浅蓝色轮廓短暂显示上一次分布，光点沿曲线移向新中位数。同场次使用固定刻度，富豪场显示 300 万到 1200 万。图外候选仍计入均值、分位数和回本概率。曲线越高，附近的候选货值越集中。曲线经过平滑，回本概率和区间概率按原始权重计算。单一货值显示竖线，旧记录保留柱状图。默认显示概率最高的一档，悬停或点击查看各区间概率和累计值。两条浅灰细线标出中间 80% 区间的上下界，白色虚线是中位数。货值中位数描述箱子价值。出价上限默认追求长期收益，可在设置里选择均衡或低波动。货值越不确定，稳健档越倾向于提前停手，可能错过高收益，也可能更常只损失已付费用。上限，按可出价档位给出，可能高于或低于中位数。回本按现价计算，包含持平，计入本局投入和入场费。请自行核对余额、领拍状态和下一档价格。</p><p class="tip warn">程序不会代你点击。第三方辅助可能带来账号风险，是否使用请自行判断。</p></details>
 <details><summary>估值方法、局限与隐私</summary><p>大众场使用同场统计，新贵场使用 50 局，富豪场使用 392 局。估值、进轮与玩家跟价均按场次分别更新。新贵场和富豪场缺少个人记录时，用同场末价近似推断继续加价的机会，无法还原逐口报价。星见雅模式按轮次复核 C、B、A 级轮廓，用物品表抽取能放进未定区域的摆法。看不全时可暂停建议。轮廓、价格与漏读都有误差，抽样不代表真实掉率。游戏参考一般只作对照。单件新增时可用前后区间两端校验品质与尺寸，不直接约束整箱。星见雅揭示完 C、B、A 后，如果所有已知藏品连续排列且只剩尾部空白，模型按随机次序假设下调高品质藏品全在末尾的权重。这个假设可能偏差，不能证明没有 S。</p><p>线索参考上限按不同成交价下跟价决策的平均改善计算。用四组模拟样本交叉验证，上限为零也可能是样本中没测出增益。星见雅会考虑后续免费轮廓。二进三、三进四分别用同场历史记录估计，按已识别的对手阵容修正。手动覆盖时两段使用同一个数。终拍止价不扣已经支付的费用。星见雅第四轮完整轮廓的校准只看本局之前核验过的同类结算。抢拍沿用单独的情景模拟。这版以试用为主，没有经过盈利验证。</p><p>画面只送到这台电脑的本地识别服务。默认关闭格盘、赠礼及结算画面存档。不采集音频，不读取游戏内存，不控制鼠标键盘。停止共享会清空临时画面。本机长期保留逐局数字、轮廓、线索、模型输出、显示状态和耗时。结算被识别后自动停止，最长 15 分钟。</p></details>
 <video id="feed" autoplay muted playsinline></video></main>
 <script>
@@ -512,13 +514,14 @@ async function loadGame(){
  const frag=document.createDocumentFragment();
  for(const row of result.rows){
   const m=row.model,shown=row.display==='shown',flag=flags[row.display];
+  const q=m.hist?.plot?.q??m.q;
   const line=document.createElement('article'),info=document.createElement('small'),h=document.createElement('strong'),detail=document.createElement('p');
   info.textContent=[duration(row.t),stages[row.phase],m.round?'R'+m.round:'',row.latency!=null?(shown?'处理 ':'经过 ')+row.latency+' ms':''].filter(Boolean).join(' · ');
   h.textContent=m.mode==='done'?m.title:shown?m.title:(flag||'未确认显示');
   if(!shown&&m.mode!=='done')h.className='warn';else if(m.mode==='go')h.style.color='var(--mint)';
   const body=[!shown&&m.mode!=='done'?'模型输出「'+m.title+'」':'',m.reason,
     m.highest!=null?'最高价 '+cash(m.highest):'',m.cap?(m.objective==='meanNet'?'预计追至 ':'止价 ')+cash(m.cap):'',
-    m.remaining!=null?'剩 '+m.remaining+' 次':'',m.hero,m.q?'中位 '+wan(m.q[2])+' 万':'',m.spent!=null?'已花 '+cash(m.spent):'',m.skill,evidenceLabel(m),m.rush?rushNote(m.rush):m.rushWait,m.feeSource==='confirmed_zero'?'手动确认投入 0':null,...(m.receipts||m.facts||[])];
+    m.remaining!=null?'剩 '+m.remaining+' 次':'',m.hero,q?'中位 '+wan(q[2])+' 万':'',m.spent!=null?'已花 '+cash(m.spent):'',m.skill,evidenceLabel(m),m.rush?rushNote(m.rush):m.rushWait,m.feeSource==='confirmed_zero'?'手动确认投入 0':null,...(m.receipts||m.facts||[])];
   if(m.clueUpdate)body.push(m.clueUpdate.text);
   if(m.timePlan)body.push('倒计时 '+m.timePlan.seconds+' 秒',m.timePlan.action==='watch'?'等待 · 保留次数':'按当前价判断');
   detail.textContent=body.filter(Boolean).join(' · ');line.append(info,h,detail);
@@ -583,8 +586,8 @@ function plot(doc,x){
  }
  if(x.reference)set(game,'游戏参考　'+x.reference.map(v=>v.toLocaleString('zh-CN')).join(' – ')+' 币');
  if(!x.hist){chart.dataset.state='';find('bars').replaceChildren();return}
- if(x.hist.plot)x={...x,hist:x.hist.plot};
- const tag=JSON.stringify([x.match,x.hist,x.q,x.risk]);
+ if(x.hist.plot)x={...x,hist:x.hist.plot,q:x.hist.plot.q??x.q};
+ const tag=JSON.stringify([x.match,x.venue,x.phase,x.hist,x.q,x.risk]);
  if(chart.dataset.state===tag)return;
  chart.dataset.state=tag;
  const {start,step,mass,mean}=x.hist,n=mass.length,[lo,,med,hi]=x.q;
@@ -592,27 +595,44 @@ function plot(doc,x){
  const graph=find('bars'),risk=find('risk'),tip=find('readout'),ceiling=Math.ceil(Math.max(...mass)*20-1e-8)/20;
  graph.replaceChildren();risk.hidden=!x.risk;
  function add(kind,cls,txt=''){const node=doc.createElement(kind);node.className=cls;node.textContent=txt;graph.append(node);return node}
- const {density,point}=x.hist;
+ const {density,point,tail,fixed}=x.hist;
+ const empty=fixed && !mass.some(v=>v>0);
+ // Same display coordinates as the HUD. Each hover bin has equal width
+ // on screen. Only the unshaded bins span equal price intervals.
+ const linear=tail?n-tail.length:n;
+ const edge=j=>tail && j>=linear?(tail[j-linear]??Infinity):start+j*step;
+ const within=price=>price>=start && price<=edge(n);
+ function fraction(price){
+   if(tail && price>tail[0]){
+     const extra=price-tail[0];
+     price=tail[0]+extra/(1+extra/(step*tail.length))
+   }
+   return (price-start)/(step*n)
+ }
+ if(tail)add('div','price-tail').style.width=100*tail.length/n+'%';
  const cut=x.risk?.threshold;
  const evidence=JSON.stringify([x.facts,x.uiBoard,x.closed,x.identified,x.anchors,x.receipts,x.gradeFact,x.rare]);
  const prior=graph.previousCurve;
  const changed=prior && JSON.stringify([x.hist,x.q])!==prior.key;
- const animate=changed && density && prior.match===x.match && prior.evidence!==evidence &&
+ const animate=changed && density && !empty && prior.fixed===fixed && prior.match===x.match && prior.venue===x.venue &&
+   (!fixed || (prior.start===start && prior.width===step*n)) &&
+   prior.knee===tail?.[0] && prior.evidence!==evidence &&
    !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
- if(!density)delete graph.previousCurve;
- else if(!prior || changed || prior.match!==x.match)
-   graph.previousCurve={key:JSON.stringify([x.hist,x.q]),match:x.match,evidence,density,start,med,width:step*n};
- if(density || point!=null){
-   const split=cut==null?0:Math.max(0,Math.min(100,100*(cut-start)/(step*n)));
+ if(!density || empty)delete graph.previousCurve;
+ else if(!prior || changed || prior.match!==x.match || prior.venue!==x.venue)
+   graph.previousCurve={key:JSON.stringify([x.hist,x.q]),match:x.match,venue:x.venue,knee:tail?.[0],fixed,evidence,density,start,med,width:step*n};
+ if(!empty && (density || point!=null)){
+   const split=cut==null?0:Math.max(0,Math.min(100,100*fraction(cut)));
    if(point!=null){
      const pin=add('div','');
      Object.assign(pin.style,{position:'absolute',bottom:'0',height:'95%',width:'6px',transform:'translateX(-50%)',
-       left:100*(point-start)/(step*n)+'%',background:cut!=null&&point<cut?'#acafbd':'#65e8d5'});
+       left:100*fraction(point)+'%',background:cut!=null&&point<cut?'#acafbd':'#65e8d5'});
    }else{
      const ns='http://www.w3.org/2000/svg';
      const outline=values=>values.map((v,i)=>(i?'L':'M')+i+' '+(264-v)).join('');
      const path=outline(density),end='V264H0Z';
      const before=animate && density.map((_,i)=>{
+       if(tail || fixed)return prior.density[i]; // Same venue, same fixed sample grid.
        const price=start+i*step*n/(density.length-1);
        const a=(price-prior.start)*(prior.density.length-1)/prior.width;
        if(a<0 || a>prior.density.length-1)return 0;
@@ -641,13 +661,13 @@ function plot(doc,x){
          ghost.animate([{opacity:.65},{opacity:.65,offset:.43},{opacity:0}],1150).onfinish=()=>ghost.remove()
        }
      }
-     if(from && graph.animate){
+     if(from && graph.animate && (!fixed || (within(prior.med) && within(med)))){
        const cursor=add('div','median-motion');
        Object.assign(cursor.style,{position:'absolute',width:'8px',height:'8px',margin:'-4px',background:'#fff',
          borderRadius:'50%',boxShadow:'0 0 4px #fff,0 0 14px #ffdb80',opacity:0,zIndex:2,pointerEvents:'none'});
        const keys=Array.from({length:47},(_,i)=>{
          const t=Math.min(1,i/34),ease=1-(1-t)**4*(1+4*t);
-         const x=(med+(prior.med-med)*(1-t)**4-start)/(step*n);
+         const x=fraction(med+(prior.med-med)*(1-t)**4);
          const at=Math.max(0,Math.min(1,x))*(density.length-1);
          const j=Math.min(density.length-2,Math.floor(at));
          const sample=h=>h[j]+(at-j)*(h[j+1]-h[j]);
@@ -659,15 +679,19 @@ function plot(doc,x){
      if(split>0)layer('#acafbd','inset(0 '+(100-split)+'% 0 0)');
      if(split<100)layer(cut==null?'#ffda32':'#65e8d5','inset(0 0 0 '+split+'%)')
    }
- }else for(let j=1;j<=2;j++){
+ }else if(!empty)for(let j=1;j<=2;j++){
    const l=add('div','line');l.style.bottom=(j*50)+'%';const label=doc.createElement('b');label.textContent=pct(j*ceiling/2);l.append(label)
  }
- const peak=mass.indexOf(Math.max(...mass)),cdf=[];let acc=x.hist.below||0;
+ const peak=empty?-1:mass.indexOf(Math.max(...mass)),cdf=[];let acc=x.hist.below||0;
  const tails=acc+(x.hist.above||0);
- if(tails>0)set(find('avg'),'均值 '+wan(mean)+' 万　图外 '+pct(tails));
+ if(!fixed && tails>0)set(find('avg'),'均值 '+wan(mean)+' 万　图外 '+pct(tails));
  function caption(j){
-    const a=wan(start+j*step),b=wan(start+(j+1)*step);
-    return [a+'–'+b+' 万',pct(mass[j]),'低于 '+b+' 万　'+pct(cdf[j])];
+    if(j<0)return [wan(start)+'–'+wan(edge(n))+' 万','0%',''];
+    const a=wan(edge(j)),upper=edge(j+1);
+    if(upper===Infinity)return ['≥ '+a+' 万',pct(mass[j]),'累计 '+pct(cdf[j])];
+    const b=wan(upper);
+    const relation=fixed && j===n-1?'不高于 ':'低于 ';
+    return [a+'–'+b+' 万',pct(mass[j]),relation+b+' 万　'+pct(cdf[j])];
  }
  function showBin(j){
    const [range,p,below]=caption(j);tip.replaceChildren();
@@ -677,10 +701,9 @@ function plot(doc,x){
  }
  mass.forEach((v,j)=>{
    acc+=v;cdf.push(Math.min(1,acc));
-   const left=start+j*step,cut=x.risk?.threshold;
-   const b=add('button','bar'+(cut==null?'':left>=cut?' win':left+step<=cut?' under':''));
+   const b=add('button','bar'+(cut==null?'':edge(j)>=cut?' win':edge(j+1)<=cut?' under':''));
    b.type='button';b.setAttribute('aria-label',caption(j).join('，'));
-   if(!density && point==null){
+   if(!empty && !density && point==null){
     const col=doc.createElement('span');col.style.height=(100*v/ceiling)+'%';if(v)col.style.minHeight='1.5px';b.append(col);
    }
    b.onpointerenter=b.onfocus=b.onclick=()=>{
@@ -690,12 +713,15 @@ function plot(doc,x){
    b.onblur=()=>showBin(peak)
  });
  graph.onpointerleave=()=>showBin(peak);showBin(peak);
- for(let i=0;i<=4;i++){
-   const j=Math.round(i*n/4),label=add('span','tick',wan(start+j*step));
-   label.style.left=(100*j/n)+'%';if(!i||i===4)label.style.transform=i?'translateX(-100%)':'none'
+ const ticks=x.hist.ticks || Array.from({length:5},(_,i)=>edge(Math.round(i*linear/4)));
+ for(const price of ticks){
+   const pos=fraction(price),label=add('span','tick',wan(price));
+   label.style.left=(100*pos)+'%';
+   if(pos===0 || pos===1)label.style.transform=pos?'translateX(-100%)':'none'
  }
+ if(tail)add('span','tick compressed','压缩');
  function marker(v,cls){
-   const f=(v-start)/(step*n);if(f>=0&&f<=1)add('div','guide '+cls).style.left=100*f+'%'
+   const f=fraction(v);if(f>=0&&f<=1)add('div','guide '+cls).style.left=100*f+'%'
  }
  if(lo<hi && point==null){marker(lo,'interval');marker(hi,'interval')}
  marker(med,'');
@@ -774,6 +800,12 @@ function render(doc,x){
  plot(doc,x)
 }
 function rushNote(z){
+ if(z.hourly){
+   const t=z.hourly, alt=t.alternative==='third'?'等到第三轮抢':'不主动抢';
+   const change=n=>(n>=0?'+':'')+(n/10000).toFixed(2)+' 万';
+   const range=t.scoreRange?.map(change).join(' 至 ');
+   return z.label+' · 现在抢相对'+alt+'，单局差 '+change(z.delta)+'，预计省 '+t.secondsSaved.toFixed(1)+' 秒。按每小时 '+wan(t.hourlyRate)+' 万折合 '+change(t.timeValue)+'，计时后差 '+change(t.scoreDelta)+'。'+(range?'对手跟价变化时为 '+range+'。':'')+(z.close?'两种选择接近。':z.sensitive?'对手反应会改变建议。':'');
+ }
  return (z.close?'两种选择接近 · ':'')+z.label+' · 现在抢相对较好的等待方案 '+(z.delta>=0?'+':'')+z.delta.toLocaleString('zh-CN')+(z.evidence?' 币 · 调整实局接价估计后 ':' 币 · 不同对手假设下 ')+z.range[0].toLocaleString('zh-CN')+' 至 '+z.range[1].toLocaleString('zh-CN')+' 币';
 }
 function drawBoard(holder,x){
@@ -840,6 +872,7 @@ function showAnalysis(x){
      const tip=document.createElement('span'),desc=document.createElement('div'),title=document.createElement('strong'),note=document.createElement('small'),value=document.createElement('b');
      tip.textContent=z.choice===k?'✓':'·';title.textContent=names[k];
      note.textContent='得标 '+pct(a.win)+' · 亏损 '+pct(a.loss)+' · 平均成交 '+cash(a.price);
+     if(z.hourly && k!=='now')note.textContent+=' · 比现在抢多用约 '+z.hourly.extraSeconds[k].toFixed(1)+' 秒';
      value.textContent=(a.net>0?'+':'')+a.net.toLocaleString('zh-CN')+' 币';
      desc.append(title,note);row.append(tip,desc,value);el('plans').append(row);
    }

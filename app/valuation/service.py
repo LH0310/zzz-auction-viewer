@@ -161,7 +161,7 @@ class Evidence:
 
     @classmethod
     def capture(cls, closed, tiles, facts, bias, *, confirmed=None, reveal=Reveal(), scene=""):
-        # A dashed one-cell category marker is evidence of coverage only.
+        # A dashed marker gives the top left, with no observed width or height.
         # Never mutate the caller's snapshots or price it as a 1x1 object.
         tiles = [
             ({k: v for k, v in t.items() if k not in ("w", "h")} if t.get("dashed") else t)

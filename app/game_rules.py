@@ -23,7 +23,7 @@ ROLES = {r["skill"]: r for r in DB["roles"]}
 ITEMS = DB["items"]
 GRADES = "CBASZ"
 # s: outline, q: quality, c: category, p: picture. A point observation
-# gives coverage, never the size of the item. Keep pricing and CV in sync.
+# gives the top left, never the size of the item. Keep pricing and CV in sync.
 REVEAL_FIELDS = {1: "s", 2: "q", 3: "qs", 4: "qscp", 5: "c", 6: "sc", 7: "qsc", 8: "qc"}
 
 

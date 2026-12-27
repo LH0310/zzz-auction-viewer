@@ -6,7 +6,8 @@ from time import perf_counter, thread_time
 os.environ.setdefault('OMP_NUM_THREADS','1')
 os.environ.setdefault('OPENBLAS_NUM_THREADS','1')
 import numpy as np
-from game_rules import VENUES, PUBLIC, BY_BUY, BY_STEP, MAX_RUSH_READING, MAX_CARD_READING
+from repeat_box import lookup, blend
+from game_rules import VENUES, PUBLIC, WEALTHY, BY_BUY, BY_STEP, MAX_RUSH_READING, MAX_CARD_READING
 from game_rules import CARDS, CATS, GRADES, ITEMS, ROLES, coins, txt, reveal_fields
 from infer import Bank
 from selection_evidence import SkillReveals, CompleteReveals, clear_inferred
@@ -74,6 +75,21 @@ _free_worker=ThreadPoolExecutor(max_workers=1,thread_name_prefix="free-clue")
 
 
 class Reader:
+ # Only viewers with the optional historical-box module bind repeat_index.
+ def price_preview(self,info,post):
+    # Recheck the current evidence. Never carry a prior price or an action
+    # across a reveal. The display copy cannot authorize a purchase or rush.
+    if (not getattr(self,'repeat_index',None)
+        or self.issue or self.done or self.reset_vote or self.endVotes or self.audit.get('grid_suspended')
+        or info.get('cellPrice') or info.get('repeatBox')
+        or not self.key or self.key[2]!=self.compiled_facts()):
+        return
+    hit=lookup(self,info)
+    if hit:
+        display=info.copy()
+        mixed=blend(display,hit,post)
+        if mixed:return dict(mixed,q=display['q'])
+
  def __init__(self):
     self.stream=None
     self.refiner=Refinement()
@@ -86,13 +102,14 @@ class Reader:
     self.reset()
  def reset(self):
     if self.stream:self.stream.reset()
+    self.venue=None
     self._clear_grid()
     if getattr(self,"free_job",None):self.free_job[1].cancel()
     self.free_job=None
     self.free_seen=False;self.free_choice=None;self.rush_room_vote=None
     self.refresh_pending=False
-    self.venue=None;self.venue_loader=None;self.venue_vote=None
-    self.rules=PUBLIC;self.bank=Bank();self.position_model=None
+    self.venue_loader=None;self.venue_vote=None
+    self.rules=PUBLIC;self.bank=Bank();self.position_model=None;self.repeat_index=None
     self.audit={};self.receipt=None;self.endStart=None
     self.receipt_tracker=FinalValue();self.net_patch=None;self.leave_at=None;self.animated=False
     self.countup_value=None;self.countup_change=None
@@ -113,6 +130,7 @@ class Reader:
     self.role='auto';self.manual=None
     self.role_evidence=RoleEvidence()
     self.rush_vote=None;self.rush_confirmed=None
+    self.hourly_rate=None
     self.rates=Continuation().before('');self.sync_reach()
     self.memo={};self.hero=None
     self.numeric=NumericEvidence();self.facts={}
@@ -132,7 +150,7 @@ class Reader:
     self.refiner.reset()
     self.support.cancel()
     self.preview_cache=None;self.previous_quote=None;self.support.previous=None
-    self.price_axis=PriceAxis()
+    self.price_axis=PriceAxis(self.venue or PUBLIC.name)
     self.grid_backend=None
     self.grid_input=None
     self.frames=Frames();self.board_state=BoardState()
@@ -238,6 +256,7 @@ class Reader:
     from valuation.bank import ProposalCache
     self.bank.proposal_cache=ProposalCache()
     self.rules=rules;self.room=True;self.venue=rules.name
+    self.price_axis=PriceAxis(rules.name)
     self.collection.venue=rules.name
     self.collection.low=rules==PUBLIC
     self.failed_evidence=None;self.key=None;self.p=None;self.refiner.reset()
@@ -684,7 +703,7 @@ class Reader:
     result=list(tiles)
     for axis,mark in self.extrema.values():
         cell=12*mark['y']+mark['x']
-        owners=[i for i,t in enumerate(result) if not t.get('region') and tile_mask(t)&(1<<cell)]
+        owners=[i for i,t in enumerate(result) if not t.get('region') and (t['x'],t['y'])==(mark['x'],mark['y'])]
         if len(owners)!=1:continue
         i=owners[0];t=result[i]
         if mark.get('w') and locate(t)!=locate(mark):continue
@@ -900,7 +919,8 @@ class Reader:
         elif self.p and not self.p.get("cellPrice"):
             info["progress"]=dict(batches=0,stable=False)
     scene_live.record(self,evidence,info)
-    self.price_axis.remember(info,self.box or self.p,(self.view,self.pub[2] if self.pub else None))
+    self.price_axis.remember(info,self.box or self.p,(self.view,self.pub[2] if self.pub else None),
+                             preview=None if self.phase=='bid' else self.price_preview)
     if 'regions' in info:self.audit['regions']=info['regions']
     if self.phase!='idle':
         self.continuation_scope=None
@@ -920,7 +940,7 @@ class Reader:
     self.previous_quote=self.preview_cache=self.support.previous=self.continuation_scope=None
     self.view_key=self.suspended_grid=self.edge_state=self.last_bid_cap=None
     self.menu_advice=MenuAdvice()
-    self.price_axis=PriceAxis()
+    self.price_axis=PriceAxis(self.venue or PUBLIC.name)
     self.support.cancel()
     self.refiner.reset()
     if self.stream:self.stream.invalidate()
@@ -983,7 +1003,7 @@ class Reader:
         x['confirmedRush']=self.rush_confirmed[1]
         x['rushWait']='已识别对手抢拍 · 本轮按最后一轮估值'
         return
-    if self.p and self.p.get("cellPrice"):
+    if x.get("repeatBox") or (self.p and self.p.get("cellPrice")):
         self.button=None
         return
     if (x.get('transition') or self.audit.get('recheck_board') or x.get('lotPending') or x.get('refining') or r not in (2,3) or self.phase not in ('buy','pub','lot') or not self.room
@@ -1019,9 +1039,11 @@ class Reader:
     # If rushing now skips an offered card, retain its best estimated
     # net information value in the competing action.
     option=max([0]+[i['gain'] for i in x.get('cards',[]) if i.get('gain') is not None])
-    key=(self.key,tag,self.reach,late,option)
+    # Do not count time already spent buying cards or waiting for public clues.
+    rate=self.hourly_rate.for_phase(self.phase) if self.hourly_rate and self.rules==WEALTHY else None
+    key=(self.key,tag,self.reach,late,option,rate)
     if key!=self.rush_key:
-        self.rush_result=compare_rush(self.p,self.bank,r,fee,cost,cash,self.reach,late,card_option=option)
+        self.rush_result=compare_rush(self.p,self.bank,r,fee,cost,cash,self.reach,late,card_option=option,rate=rate)
         self.rush_key=key
     if not self.rush_result:
         x['rushWait']='抢拍 · 样本不足';return
@@ -1030,8 +1052,10 @@ class Reader:
     if z['take']:
         x.pop('slot',None)
         x.pop('buyOptions',None)
-        x.update(mode='go',title='可考虑抢拍 · '+coins(fee),
-                 reason='模拟净增 '+coins(z['delta'])+' · 先不加购线索')
+        timing=z.get('hourly')
+        reason=('单局差 '+coins(z['delta'])+' · 计时后 '+coins(timing['scoreDelta'])
+                if timing else '模拟净增 '+coins(z['delta'])+' · 先不加购线索')
+        x.update(mode='go',title='可考虑抢拍 · '+coins(fee),reason=reason)
  def read(self,im):
     self.recognition_cpu=0.
     self.timing=[0.,0.]
@@ -1114,7 +1138,7 @@ class Reader:
         self.preview_bid(view, time.monotonic())
         if self.audit.get("mean_pending") and not self.grid_disputed:
             self.add_preview(view)
-        self.price_axis.project(view)
+        self.price_axis.project(view,preview=False)
         return view
     self.rush_status(im,view)
     self.feedback.observe(self,view,fact_value)
@@ -1128,7 +1152,7 @@ class Reader:
         hint=information_hint(private_rows,self.rules.buy_price,self.facts,self.key[0],
                               {k for _,_,k in self.book.entries}.union(self.audit.get("complete_reveals", ())),self.tiles)
         if hint:view.update(hint,mode='read',informationOnly=True)
-    self.price_axis.project(view)
+    self.price_axis.project(view,preview=not (self.issue or self.grid_disputed or self.audit.get('grid_suspended')))
     return view
  def preview_bid(self,view,now):
     # Never reuse a price, action or cap while the final board is disputed.
@@ -1422,15 +1446,21 @@ class Reader:
     self.stream.request_work(self,evidence,req[1],None)
     latest=self.stream.latest
     box=latest[1] if latest and latest[0]==self.stream.epoch.value else None
-    if box and box.get('progress',{}).get('reused'):box=None
-    if not suspended:self.box=box
+    # A filtered preview is valid for these exact observations even before
+    # the first new batch. Never promote it to a bid or a suspended solve.
+    reused=box and box.get('progress',{}).get('reused')
+    if suspended and reused:box=None
+    if not suspended:self.box=None if reused else box
     info=valuation_view(post,self.tiles,hero=self.hero,phase=self.phase,facts=self.facts,
         box=box,spent=self.spent,reference=self.ref,closed=self.key[0],identified=[],
         unverified_rare=False,reveals={})
     if box:
-        info.update(q=box['q'],progress=box['progress'],ess=box['ess'],layouts=box['layouts'])
+        info.update(q=box['q'],progress=box['progress'])
+        for field in ('ess','layouts'):
+            if field in box:info[field]=box[field]
     scene_live.record(self,evidence,info)
-    self.price_axis.remember(info,box or post,(self.view,self.pub[2] if self.pub else None))
+    self.price_axis.remember(info,box or post,(self.view,self.pub[2] if self.pub else None),
+                             preview=self.price_preview)
     return info
 
  def transition_view(self,info):
@@ -1931,6 +1961,10 @@ class Reader:
         and actionable and not self.audit.get("lot_lock")
         and not self.audit.get("lot_pending")):
         return out("pass","整箱价值已确定","无需再买线索",exactValue=True,**info)
+    if actionable and not self.audit.get("lot_lock") and not self.audit.get("lot_pending"):
+        hit=lookup(self,info)
+        if hit and blend(info,hit,self.box if self.box is not None else self.p):
+            return out("pass","历史箱匹配 · 暂停购买",f'{hit["score"]}/{hit["visible"]} 件吻合 · 历史货值 '+coins(hit["value"]),**info)
     active=(r,quote_ids(phase,rows,self.tiles),self.reach,self.spent or 0,phase)
     ready=(self.box and self.box.get('_purchase',(None,))[0]==active
            and actionable)
@@ -2021,7 +2055,11 @@ class Reader:
     info['spent']=cost if cost is not None else self.bid_fee
     if self.lastRound:info['round']=self.lastRound
     if stage and stage<3 and self.hero==2:info['earlyFinal']=True
-    if self.issue:return out('wait','核对格盘中',self.issue,**info)
+    if self.issue:
+        pending=any(self.audit.get(k) for k in ("mean_pending","board_pending","search_exhausted"))
+        if (self.issue==SPARSE or pending) and not info.get("hist") and lookup(self,info):
+            return self.final_view(info,im)
+        return out('wait','核对格盘中',self.issue,**info)
     if (self.covered_bid() and not self.audit.get('picker_open')
         and self.collection.steps[self.rules.increment]>=2):
         self.final_observations={k:self.audit[k] for k in (
@@ -2038,17 +2076,20 @@ class Reader:
     self.final_snapshot=info.copy()
 
  def final_view(self,info,im=None):
-    if not info.get("hist"):return out("read","正在计算货值","",**info)
+    hit=lookup(self,info)
+    if not info.get("hist") and not hit:return out("read","正在计算货值","",**info)
     from decision.rush_signal import apply as adjust_rush
     info=info.copy()
-    post=adjust_rush(self,info,self.box if self.box is not None else self.p)
+    post=self.box if self.box is not None else self.p
+    mixed=blend(info,hit,post) if hit else None
+    post=mixed or adjust_rush(self,info,post)
     from valuation.position import bid_hist
-    decision=bid_hist(self,info,post)
+    decision=info["hist"] if mixed else bid_hist(self,info,post)
     cap=ceiling(decision["mean"],self.rules)
     from decision.auction_edge import quote as edge_quote
     from game_rules import WEALTHY
     edge=None
-    if self.rules==WEALTHY and not (info.get("partial") or info.get("subsetNote")):
+    if not mixed and self.rules==WEALTHY and not (info.get("partial") or info.get("subsetNote")):
         edge=edge_quote(self.opponents, decision, info.get("round") or self.lastRound)
         if edge:
             from decision.auction_edge import stabilize
@@ -2084,6 +2125,9 @@ class Reader:
         note=f'{a["seat"]}P{tag} {a["delta"]/10000:+.1f}万'+(f' · {edge["price"]/10000:g}万被跟 {edge["follow"]:.0%}' if edge else '')
     if info.get("positionCalibration"):
         note=f'位置校准后 {decision["mean"]/10000:.1f}万'+(' · '+note if note else '')
+    if mixed:
+        tag="历史箱九成" if info["repeatBox"]["weight"]<1 else "仅历史箱估值"
+        note=f'{tag} · {hit["score"]}/{hit["visible"]} 件吻合 · 历史货值 '+coins(hit["value"])
     from box_stream import sampling_warning, guard_bid_raise
     cap=guard_bid_raise(self,info,cap)
     warning=sampling_warning(info,getattr(self,"audit",{}).get("sampling") or {})
