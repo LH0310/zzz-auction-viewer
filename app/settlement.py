@@ -37,6 +37,17 @@ def read_amounts(words,polarity):
             amounts.append(n*direction if direction else None)
     return amounts
 
+def payouts_pending(im):
+    """Only veto a receipt on the known 3-seat panel with an empty payouts row."""
+    import numpy as np
+    # Badge colours vary by seat. Require all three distinct badge positions.
+    for x in (218,278,338):
+        badge=im[326:333,x-15:x+15]
+        if np.count_nonzero(badge.max(2)-badge.min(2)>90)<60:
+            return False
+    # The amounts appear only after the reveal. Neutral zero digits count too.
+    return np.count_nonzero(im[338:350,190:366].max(2)>90)<8
+
 def net_color(im):
     import numpy as np
     # Compare chroma, not just brightness. Red negative and green positive
@@ -86,6 +97,18 @@ def read_fields(reader,im,boxes,ocr):
                 import cv2 as cv
                 bright=cv.resize(patch.max(2),None,fx=3,fy=3,interpolation=cv.INTER_CUBIC)
                 last=patch.copy(),ocr(reader.engine,[patch,cv.cvtColor(bright,cv.COLOR_GRAY2BGR)])
+                # A joined minus and first digit can survive both brightness
+                # crops. Isolate the signed colour channel on a light field.
+                if sign and not any(matches([vals[0],vals[1],read_amounts([w]*3,sign)[2]])
+                                    for w in last[1] if w[1]>=.70):
+                    b,g,r=np.moveaxis(patch.astype('int16'),2,0)
+                    ink=r-np.maximum(g,b) if sign<0 else g-np.maximum(r,b)
+                    ink=np.maximum(ink,0)
+                    if ink.max()>32:
+                        line=255-np.uint8(255.*ink/ink.max())
+                        line=cv.resize(line,None,fx=2,fy=2,interpolation=cv.INTER_CUBIC)
+                        extra=ocr(reader.engine,[cv.cvtColor(line,cv.COLOR_GRAY2BGR)])
+                        last=last[0],[*last[1],*extra]
                 reader.net_patch=last
             variants[2].extend(last[1])
         candidates=[]
@@ -128,6 +151,8 @@ class FinalValue:
 
     def feed(self,ms,obs,floor=0,bid_floor=0):
         if self.begin is None:self.begin=ms
+        if obs.get('payouts_pending'):
+            self.n=0;self.reason='payouts_pending';return
         digits=obs.get('receipt_numbers') or ()
         conf=obs.get('confidence')
         if len(digits)!=3 or not isinstance(conf,(list,tuple)) or len(conf)<2:

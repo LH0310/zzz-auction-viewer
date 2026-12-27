@@ -47,7 +47,7 @@ from item_fingerprint import Identity, PictureReview, locate
 from recognition.pictures import picture_count, outline_marks, picture_detail, largest_targets, displayed_pictures
 from recognition.countdown import Countdown
 from clue_feedback import Feedback, outline_detail
-from settlement import read_fields,FinalValue
+from settlement import read_fields,FinalValue,payouts_pending
 SPARSE = '符合当前线索的样本太少，暂停估价'
 
 def fact_value(k,v):
@@ -129,7 +129,7 @@ class Reader:
     self.bias=(0,0.);self.room_values=();self.opponents=None
     self.role='auto';self.manual=None
     self.role_evidence=RoleEvidence()
-    self.rush_vote=None;self.rush_confirmed=None
+    self.rush_vote=None;self.rush_confirmed=None;self.own_rush_round=None
     self.hourly_rate=None
     self.rates=Continuation().before('');self.sync_reach()
     self.memo={};self.hero=None
@@ -277,27 +277,39 @@ class Reader:
         self.grid_disputed=False;self.role=role;self.hero=None;self.lastkey=None;self.lastBoard=None;self.skill=ProgressiveGrades();self.guard=self.board_state.guard;self.p=None
     self.manual=int(reach)/100 if reach in ('50','80','95') else None
     self.sync_reach()
+ @property
+ def rush_round(self):
+    # rush_confirmed is an opponent marker used to reject private history.
+    # A local marker changes the horizon, never the ownership of a gift.
+    return self.own_rush_round or (self.rush_confirmed and self.rush_confirmed[0])
+
  def sync_reach(self):
     self.reach,self.transitions=describe(self.rates,self.rivals,self.manual)
-    if self.rush_confirmed:
-        r, seat = self.rush_confirmed
+    r=self.rush_round
+    if r:
         self.reach=tuple(0. if i>=r else p for i,p in enumerate(self.reach,1))
-        self.transitions=dict(self.transitions,p23=self.reach[1],p34=self.reach[2],
-                              both=0.,confirmedRush=seat,finalRound=r)
+        self.transitions.update(p23=self.reach[1],p34=self.reach[2],both=0.,finalRound=r)
+        if self.own_rush_round:self.transitions["ownRush"]=True
+        else:self.transitions["confirmedRush"]=self.rush_confirmed[1]
 
  def observe_rush(self, im, r):
-    if self.rush_confirmed and r>self.rush_confirmed[0]:
-        self.rush_confirmed=None
-    if r in (2,3) and self.room and not self.rush_confirmed:
+    if self.rush_round and r>self.rush_round:
+        self.rush_confirmed=self.own_rush_round=None
+    if r in (2,3) and self.room and not self.rush_round:
         seat = opener(im)
-        vote = (r,seat) if seat in (2,3,4) else None
+        fee=self.rules.rush_second if r==2 else self.rules.rush_third
+        own=seat==1 and (self.audit.get("spent") or 0)>=fee
+        vote = (r,seat) if own or seat in (2,3,4) else None
         if vote and self.rush_vote==vote:
-            self.rush_confirmed=vote
+            if own:self.own_rush_round=r
+            else:self.rush_confirmed=vote
         self.rush_vote=vote
     else:
         self.rush_vote=None
     self.sync_reach()
-    if self.rush_confirmed:
+    if self.own_rush_round:
+        self.audit["ownRush"]=True
+    elif self.rush_confirmed:
         self.audit["confirmedRush"]=self.rush_confirmed[1]
  def confirm(self,key):
     self.n=self.n+1 if key==self.lastkey else 1;self.lastkey=key
@@ -998,10 +1010,14 @@ class Reader:
     return dict(value=value,cost=cost,winnerNet=net,won=True if mark_value>=5 else False if mark_value<=-23 else None)
  def rush_status(self,im,x):
     r=x.get('round')
-    if self.rush_confirmed and self.rush_confirmed[0]==r:
+    if self.rush_round and self.rush_round==r:
         self.button=None
-        x['confirmedRush']=self.rush_confirmed[1]
-        x['rushWait']='已识别对手抢拍 · 本轮按最后一轮估值'
+        if self.own_rush_round:
+            x['ownRush']=True
+            x['rushWait']='本方已抢拍 · 本轮按最后一轮估值'
+        else:
+            x['confirmedRush']=self.rush_confirmed[1]
+            x['rushWait']='已识别对手抢拍 · 本轮按最后一轮估值'
         return
     if x.get("repeatBox") or (self.p and self.p.get("cellPrice")):
         self.button=None
@@ -1713,6 +1729,15 @@ class Reader:
         now=time.monotonic()
         self.collection.sample(im,now)
         ms=round(1000*(now-self.endStart))
+        # A slow reveal can hold an arithmetically correct subtotal for seconds.
+        # Never use the empty three-seat payout row to infer any monetary value.
+        digits=self.audit.get('receipt_numbers') or ()
+        if len(digits)==3 and (digits[1] or 0)>0 and payouts_pending(im):
+            self.audit['payouts_pending']=True
+            self.receipt_tracker.feed(ms,self.audit,self.last_full,0)
+            self.receipt=None;self.animated=True;self.countup_change=now
+            if ms>=80000:return self.finish_receipt(None)
+            return wait('正在确认结算')
         self.receipt_tracker.feed(ms,self.audit,self.last_full,0)
         values=self.audit.get('receipt_numbers')
         amount=values[0] if values else None
@@ -1904,7 +1929,7 @@ class Reader:
     if second:self.audit['second_purchase']=True
     info=self.update(im);info['round']=r
     if self.issue and not (phase=='buy' and self.issue==SPARSE):return out('wait','暂停建议',self.issue,**info)
-    if phase=='buy' and self.rush_vote and not self.rush_confirmed:
+    if phase=='buy' and self.rush_vote and not self.rush_round:
         return out('wait','核对抢拍状态','正在确认是否本轮终拍',**info)
     if phase=='pub':
         k=offers[0]['id'] if offers[0].get('source')=='pub' else None
@@ -1963,7 +1988,9 @@ class Reader:
         return out("pass","整箱价值已确定","无需再买线索",exactValue=True,**info)
     if actionable and not self.audit.get("lot_lock") and not self.audit.get("lot_pending"):
         hit=lookup(self,info)
-        if hit and blend(info,hit,self.box if self.box is not None else self.p):
+        mixed=blend(info,hit,self.box if self.box is not None else self.p) if hit else None
+        if mixed:
+            self.price_axis.remember(info,mixed,(self.view,self.pub[2] if self.pub else None))
             return out("pass","历史箱匹配 · 暂停购买",f'{hit["score"]}/{hit["visible"]} 件吻合 · 历史货值 '+coins(hit["value"]),**info)
     active=(r,quote_ids(phase,rows,self.tiles),self.reach,self.spent or 0,phase)
     ready=(self.box and self.box.get('_purchase',(None,))[0]==active
@@ -2082,6 +2109,8 @@ class Reader:
     info=info.copy()
     post=self.box if self.box is not None else self.p
     mixed=blend(info,hit,post) if hit else None
+    if mixed:
+        self.price_axis.remember(info,mixed,(self.view,self.pub[2] if self.pub else None))
     post=mixed or adjust_rush(self,info,post)
     from valuation.position import bid_hist
     decision=info["hist"] if mixed else bid_hist(self,info,post)

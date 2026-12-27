@@ -241,3 +241,4 @@ runtime/
 !app/repeat_box.py
 !app/wealthy-boxes.json
 !test_repeat_box.py
+!test_display_fixes.py

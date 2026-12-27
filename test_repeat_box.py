@@ -25,7 +25,7 @@ def test():
     assert not idx.match(tiles, {8001: "C" if q != "C" else "Z"})
     assert not idx.match([dict(tiles[0], itemId=-1), *tiles[1:]], {})
     assert idx.match(tiles[:8], {"8002": price})["value"] == gross
-    r = Reader.__new__(Reader)
+    r = Reader()
     r.repeat_index, r.tiles, r.facts = idx, tiles, {}
     r.room, r.collection, r.audit = True, SimpleNamespace(conflict=False), {}
     r.grid_disputed, r.rules = False, PUBLIC

@@ -101,6 +101,9 @@ class Strip:
 
     def present(self,img,buttons):
         self.buttons=buttons
+        if self.photo is not None and img.size==(self.photo.width(),self.photo.height()):
+            self.photo.paste(img)
+            return
         photo=ImageTk.PhotoImage(img,master=self.root)
         if self.item is None:
             self.item=self.cv.create_image(0,0,image=photo,anchor='nw')
