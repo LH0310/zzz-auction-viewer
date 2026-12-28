@@ -144,11 +144,13 @@ def lookup(reader, info):
 
 
 def blend(info, hit, post):
-    """Contract each live draw toward the matched value. Never mutate pooled draws."""
+    """Use a single historical price for strong matches. Keep pooled draws intact."""
     value = hit["value"]
-    if info.get("hist"):
-        if not post or post.get("_hist") is not info["hist"]:
-            return
+    hist = info.get("hist")
+    if hist and (not post or post.get("_hist") is not hist):
+        return
+    strong = hit["score"] == hit["visible"] >= 8 and hit["gap"] >= 5
+    if hist and not strong:
         v = np.rint(.9 * value + .1 * np.asarray(post["v"], dtype=float)).astype(np.int64)
         w = post["w"]
         weight = .9
