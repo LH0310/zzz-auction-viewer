@@ -321,7 +321,7 @@ class Viewer:
             self.feed.poll(self.target,now)
             age=now-(self.feed.packet[0] if self.feed.packet else self.started)
             if age>6 and not (self.feed.error or '').startswith('请将'):
-                self.feed.failed(dict(reason='frame_error' if self.feed.error else 'no_frame'))
+                self.feed.failed(self.feed.current.failure or dict(reason='frame_error' if self.feed.error else 'no_frame'))
                 self.worker.change(False);self.feed.stop();self.next_start=now+1
                 self.note='未收到新画面，正在重连'
         if not self.feed.ctrl and now>=self.next_start:
