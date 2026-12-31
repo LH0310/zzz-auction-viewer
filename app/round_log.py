@@ -219,6 +219,7 @@ class Coverage:
     def __init__(self,rules=PUBLIC):
         self.rules=rules
         self.repeat_index=None
+        self.stage_errors = defaultdict(dict)
         from item_prior import Ledger
         from valuation.order import TailHistory
         self.rival_history={}
@@ -277,6 +278,9 @@ class Coverage:
         self.bias.learn(obj['id'],obj['stages'].get('4/bid',{}).get('first'),y,partial)
         for key,entry in obj['stages'].items():
             lo,_,_,hi=entry['first']['q']
+            if (not partial and (obj.get("stock") or {}).get("verified")
+                    and (obj.get("valuation") or {}).get("value") == y):
+                self.learn_reference(obj["id"], key, entry.get("last"), y)
             outcome='low' if y<lo else 'high' if y>hi else 'inside'
             p=self.prediction(key)
             self.scores.append((key,obj['id'],p['n'],(p['cover']-int(outcome=='inside'))**2))
@@ -299,6 +303,62 @@ class Coverage:
                         except (OSError,ValueError,TypeError,KeyError):pass
                     self.add(obj)
             except (OSError,ValueError,TypeError,KeyError):continue
+    def learn_reference(self, game, key, snap, value):
+        from game_rules import NEWCOMER_RULES
+        if self.rules != NEWCOMER_RULES or not snap or not self.usable(snap):
+            return
+        median = snap["q"][2]
+        error = max(-.35, min(.35, (value - median) / median))
+        self.stage_errors[key][game] = (snap.get("hero"), error)
+
+    @staticmethod
+    def usable(model):
+        q = model.get("q")
+        return (isinstance(q, (list, tuple)) and len(q) == 4
+                and all(type(v) is int and v >= 0 for v in q)
+                and q[0] <= q[1] <= q[2] <= q[3] and q[0] < q[3] and q[2] > 0
+                and not any(model.get(k) for k in ("unstable", "subsetNote", "partial",
+                                                    "repeatBox", "cellPrice", "archived")))
+
+    def reference(self, game, state, model):
+        """Display only. One previous settlement per game, never the active box."""
+        from game_rules import NEWCOMER_RULES, CATS
+        if (self.rules != NEWCOMER_RULES or state.get("venue") != self.rules.name
+                or state.get("issue") or state.get("venueConflict") or not state.get("room")
+                or model.get("mode") in ("stop", "done") or not self.usable(model)):
+            return
+        observed = state.get("observed") or {}
+        if any(observed.get(k) for k in ("unstable_grid", "value_conflict", "skill_transition",
+                                          "unverified_rare", "deferred_marks", "grid_suspended",
+                                          "picker_open", "disputed_rare")):
+            return
+        hero = state.get("hero")
+        note = model.get("gridNote")
+        if note:
+            cats = observed.get("skill_categories") or ()
+            if (hero != 5 or not cats or not all(c in CATS for c in cats)
+                    or note != "已按整类揭示估值（" + "、".join(cats) + "）"):
+                return
+        phase = model.get("phase")
+        tag = stage(phase, model)
+        if not tag or phase not in ("buy", "pub", "lot"):
+            return
+        rows = self.stage_errors.get(str(model.get("round")) + "/" + tag, {})
+        keys = sorted((k for k in rows if k < game), reverse=True)[:60]
+        if len(keys) < 12:
+            return
+        # Half-life of 18 games. Shrink sparse same-role histories toward zero.
+        total, weight = 0., 5.
+        for age, key in enumerate(keys):
+            role, error = rows[key]
+            w = .5 ** (age / 18) * (1. if hero == role else .4)
+            total += w * error
+            weight += w
+        low, _, median, high = model["q"]
+        bound = min(.15 * median, .25 * (high - low))
+        change = max(-bound, min(bound, median * total / weight))
+        return dict(gross=round(min(high, max(low, median + change))), samples=len(keys))
+
     def describe(self,model):
         tag=stage(model.get('phase'),model)
         if tag and model.get('q') and model.get('round'):
