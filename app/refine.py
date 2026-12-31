@@ -131,6 +131,8 @@ def purchase_snapshot(base, menu, batches):
         mean,se = quote_stats(results, values)
         _,why,precision = min(results,key=lambda x:abs((x[2] or {}).get("pairedDelta",x[0])-mean))
         precision = dict(precision or {})
+        if all('duplicateRisk' in (m or {}) for _,_,m in results):
+            precision['duplicateRisk']=quote_stats(results,[m['duplicateRisk'] for _,_,m in results])[0]
         precision.pop("_withoutOutline",None)
         if ignored:
             precision["ignoredOutline"] = True
