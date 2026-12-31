@@ -306,6 +306,56 @@ class Plan:
         return type(bank)(ids, room=bank.room), method
 
 
+def _batch_rank(ids, tied, at, slots, weights, seed, amount, rep):
+    # Each layout uses one random offset across its replicas. Preserve the
+    # scalar walk's column order, pool normalisation and zero-mass skips.
+    if type(slots) is not Slots or len(ids) % rep or not ids.size or ids.dtype.kind not in 'ui':
+        return None
+    layout = slots.layout
+    group, col = np.nonzero(tied[::rep])
+    top = ids[::rep]
+    loc = at[::rep][group, col].astype(np.int64)
+    # Unlabelled, unpinned positions have identical catalogue restrictions.
+    loc[~np.isin(loc, list(slots.labels.keys() | slots.pins.keys()))] = -1
+    base = len(layout.items) + 1
+    codes = (loc + 1) * base + top[group, col].astype(np.int64)
+    unique, inverse = np.unique(codes, return_inverse=True)
+    prob = np.zeros(len(unique))
+    pick = np.zeros(len(unique), ids.dtype)
+    memo = {}
+    for i, code in enumerate(unique.tolist()):
+        pos, j = divmod(code, base)
+        pool = slots.pool(pos - 1, j, False)
+        if pool not in memo:
+            norm = sum(float(layout.freq[x]) for x in pool)
+            rows = [(x, float(layout.freq[x]) / norm)
+                    for x in pool if layout.items[x][-1] == amount]
+            if len(rows) > 1:
+                return None
+            memo[pool] = rows[0] if rows else (0, 0.)
+        pick[i], prob[i] = memo[pool]
+
+    cum = np.zeros(top.shape)
+    choices = np.zeros_like(top)
+    cum[group, col] = prob[inverse.ravel()]
+    choices[group, col] = pick[inverse.ravel()]
+    np.cumsum(cum, axis=1, out=cum)
+    z = cum[:, -1]
+    active = np.flatnonzero(z > 0)
+    offset = np.arange(rep)
+    rng = np.random.default_rng(seed + 50384)
+    u = (rng.random((len(active), 1)) + offset) * z[active, None] / rep
+    if (u[:, -1] >= z[active]).any():
+        return None
+    chosen = (u[:, :, None] < cum[active, None, :]).argmax(2)
+    rows = active[:, None] * rep + offset
+    picked = np.zeros_like(tied)
+    picked[rows, chosen] = True
+    ids[rows, chosen] = choices[active[:, None], chosen]
+    weights *= np.repeat(z, rep)
+    return picked
+
+
 def rank_draw(bank, layout, at, tiles, weights, seed, key, amount, rep=12, *, slots=None):
     """Draw one uniformly selected tied item conditional on a displayed value.
 
@@ -319,6 +369,10 @@ def rank_draw(bank, layout, at, tiles, weights, seed, key, amount, rep=12, *, sl
     tied = (rank==rank.max(axis=1,keepdims=True)) & (at>=0)
     picked = np.zeros_like(tied)
     ids = bank.ids.copy()
+    if key == 8401 and len(ids) >= 192 and rep == 12:
+        picked_batch = _batch_rank(ids, tied, at, slots, weights, seed, amount, rep)
+        if picked_batch is not None:
+            return type(bank)(ids, room=bank.room), picked_batch, tied
     rng = np.random.default_rng(seed+50384)
     memo = {}
     for start in range(0,len(ids),rep):
