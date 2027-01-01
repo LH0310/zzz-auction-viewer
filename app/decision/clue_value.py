@@ -233,21 +233,28 @@ def future(catalogue, post, start, end, folds):
 
 def quote(catalogue, post, k, start, reach, target):
     result = policy_quote(catalogue, post, k, start, reach, target)
-    if not 2601 <= k <= 2606:
+    if k == 3005 and post.get("sPresent") and not post.get("provenHighest"):
+        # With a confirmed S, even an empty Z reveal determines the maximum.
+        # Never infer S presence from a finite sample of candidate boxes.
+        simple = 8001
+    elif 2601 <= k <= 2606:
+        from .random_clues import candidates
+        if not np.array_equal(candidates(post, 2, 7), candidates(post, 2, 8)):
+            return result
+        simple = k + 100
+    else:
         return result
-    # Dropping the silhouette is a valid policy only if the two cards
-    # sample the same objects. Compare masks, not average pool sizes.
-    from .random_clues import candidates
-    if not np.array_equal(candidates(post, 2, 7), candidates(post, 2, 8)):
+    if k not in post.get("_precision", {}):
         return result
-    simple = k + 100
     # Share futures, payoff and hand caches, but isolate diagnostics and
     # mirror any supplemental draw for this card.
     view = dict(post, _precision={},
                 _detailCard=simple if post.get("_detailCard") == k else None)
     alternative = policy_quote(catalogue, view, simple, start, reach, target)
     full = post["_precision"][k]
-    coarse = view["_precision"][simple]
+    coarse = view["_precision"].get(simple)
+    if not coarse:
+        return result
     if post.get("_paired"):
         # Selecting a winner independently per seed biases the price up.
         full["_withoutOutline"] = coarse

@@ -128,7 +128,7 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
                 method+=f" · 至少一件 S 及以上约 {precision['hitRare']:.1%}"
             why=f"{count} 件合看 · {method} · 模型估计增收 {budget:,} 币"
         if precision and precision.get("ignoredOutline") and budget:
-            why = f"仅用品质和品类 · 模型估计增收 {budget:,} 币"
+            why = ("已有 S，按有无 Z 判断最高品质" if k == 3005 else "仅用品质和品类") + f" · 模型估计增收 {budget:,} 币"
         if precision and not budget and not precision.get("known"):
             drop = precision.get("before", 0) - precision.get("after", 0)
             hint = "暂不建议付费"

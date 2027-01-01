@@ -5,7 +5,7 @@ from threading import Lock
 
 import numpy as np
 from valuation.venue import venue_data
-from game_rules import PUBLIC, NEWCOMER_RULES, WEALTHY, CARDS, CATS, GRADES, ITEMS, proven_highest
+from game_rules import PUBLIC, NEWCOMER_RULES, WEALTHY, CARDS, CATS, GRADES, ITEMS, proven_highest, grade_signals
 from valuation.spatial import Layouts
 from .constraints import Plan
 from grid_geometry import free_mask, FULL
@@ -585,6 +585,8 @@ class Bank:
             closed="",
             seen=set(facts),
             provenHighest=proven_highest(facts, tiles),
+            sPresent=any(t.get("q") == "S" for t in tiles)
+                     or any(v > 0 for v in grade_signals(facts, GRADES.index("S"))),
         )
         if log_partition is not None:
             # Each layout has twelve price replicas. Include hard rejections

@@ -115,10 +115,10 @@ def purchase_snapshot(base, menu, batches):
         if not results:
             continue
         ignored = False
-        if 2601 <= k <= 2606 and all((m or {}).get("_withoutOutline") for _,_,m in results):
-            # A separately offered QC card can have a different number of
+        if (k == 3005 or 2601 <= k <= 2606) and all((m or {}).get("_withoutOutline") for _,_,m in results):
+            # A separately offered simpler card can have a different number of
             # priority batches. Reuse its complete estimate, including SE.
-            simple = k + 100
+            simple = 8001 if k == 3005 else k + 100
             alternative = [b[simple] for b in batches
                            if simple in menu[1] and simple in b and b[simple][1] != SPARSE_QUOTE]
             if not alternative:
