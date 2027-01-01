@@ -76,6 +76,15 @@ class ProposalCache:
 
 
 class Bank:
+    def __getattr__(self, key):
+        # GPU totals need no dense item matrices. Materialize only requested columns.
+        if key in ("q","c","a","v") and "_packed_ids" in self.__dict__:
+            from .gpu_board import LOOKUP
+            value = LOOKUP[("q","c","a","v").index(key)][self._packed_ids]
+            setattr(self,key,value)
+            return value
+        raise AttributeError(key)
+
     def __init__(self, ids=None, *, room=PUBLIC.name):
         self.room = room
         if ids is None:
@@ -90,13 +99,17 @@ class Bank:
                 self.total = population
                 return
         self.ids = ids
-        rows = ITEMS + [["C", CATS[0], 0, 0, 0]]
-        self.q = np.array([GRADES.index(c[0]) + 1 if c[-1] else 0 for c in rows])[ids]
-        self.c = np.array([CATS.index(c[1]) + 1 if c[-1] else 0 for c in rows])[ids]
-        self.a = np.array([c[2] * c[3] for c in rows])[ids]
-        self.v = np.array([c[4] for c in rows])[ids]
+        from . import accelerator as acc
+        from .gpu_board import LOOKUP
         from .kernels import summarize
-        summary = summarize(self.q, self.a, self.v)
+        summary = None
+        if acc._client is not None and isinstance(ids, np.ndarray):
+            summary = acc._client.summarize(ids)
+        if summary is not None:
+            self._packed_ids = np.array(ids, dtype=np.uint16, copy=True, order="C")
+        else:
+            self.q, self.c, self.a, self.v = (col[ids] for col in LOOKUP)
+            summary = summarize(self.q, self.a, self.v)
         if summary is not None:
             self.total, self.area = summary[:2]
             self.qa, self.n = summary[2:7], summary[7:]

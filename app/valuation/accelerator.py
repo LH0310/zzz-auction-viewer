@@ -1,6 +1,8 @@
 """One optional CUDA process for empirical weights, independent of recognition."""
 
+import os
 import time
+from . import gpu_board
 from functools import lru_cache
 import numpy as np
 from game_rules import WEALTHY
@@ -70,10 +72,40 @@ def arrays(buf):
 
 
 class Client:
-    def __init__(self, port, buf, state, pause):
+    def __init__(self, port, buf, state, pause, boards=None):
         self.port, self.state, self.pause = port, state, pause
         self.h, self.scale, self.v, self.y = arrays(buf)
         self.pending = False
+
+        self.boards = gpu_board.views(boards) if boards is not None else None
+
+    def summarize(self, ids):
+        if (self.boards is None or self.state.value not in (1, 2)
+                or time.monotonic() < self.pause.value or ids.ndim != 2
+                or ids.dtype.kind not in "ui" or not 0 < ids.shape[1] <= 120
+                or not 65536 <= ids.size <= gpu_board.CELLS or len(ids) > gpu_board.ROWS
+                or ids.min() < 0 or ids.max() >= len(gpu_board.items)):
+            return None
+        try:
+            if self.pending:
+                if not self.port.poll():
+                    return None
+                self.port.recv_bytes()
+                self.pending = False
+            x, y = self.boards
+            x[:ids.size].reshape(ids.shape)[:] = ids
+            self.port.send((-len(ids), ids.shape[1]))
+            self.pending = True
+            if not self.port.poll(.005):
+                self.pause.value = time.monotonic() + .1
+                return None
+            reply = self.port.recv_bytes()
+            self.pending = False
+            if reply == b"B":
+                return y[:len(ids)].astype(np.int64).T
+        except (OSError, EOFError, ValueError):
+            self.state.value = -1
+        return None
 
     def query(self, h, scale, v):
         if self.state.value not in (1, 2) or time.monotonic() < self.pause.value:
@@ -113,10 +145,10 @@ def connect(shared):
         k = index.value
         index.value += 1
     if k < len(slots):
-        _client = Client(*slots[k], state, pause)
+        _client = Client(*slots[k][:2], state, pause, *slots[k][2:])
 
 
-def load(g):
+def load(g, boards=False):
     import ctypes as ct
     import hashlib
     from pathlib import Path
@@ -127,6 +159,8 @@ def load(g):
         != "f8a3f484d8adc924fea61610c1b0f1b61377a534dbdacf84d2da67034ab0f864"
     ):
         raise ValueError("weight PTX")
+    if boards:
+        code = code.rstrip(b"\0") + gpu_board.source()
     g.call("cuModuleLoadData", ct.byref(g.module), ct.c_char_p(code))
     kernel = g.function(b"weight")
     lut = g.allocate(table().nbytes)
@@ -200,8 +234,12 @@ def serve(slots, state, pause, stop):
         g = CudaGrid.__new__(CudaGrid)
         g.open_device()
         with g.bound():
-            run = load(g)
-            ports = {port: arrays(buf) for port, buf in slots}
+            enabled = bool(slots and len(slots[0]) == 3)
+            run = load(g, enabled)
+            ports = {slot[0]: arrays(slot[1]) for slot in slots}
+            if enabled:
+                board_run = gpu_board.load(g)
+                boards = {p: gpu_board.views(buf) for p, _, buf in slots}
             state.value = 1
             check = 0
             used = False
@@ -213,6 +251,19 @@ def serve(slots, state, pause, stop):
                 for p in wait(ports, timeout=0.1):
                     try:
                         m, n = p.recv()
+                        if enabled and m < 0:
+                            rows = -m
+                            if (state.value == 3 or time.monotonic() < pause.value
+                                    or rows > gpu_board.ROWS or not 0 < n <= 120
+                                    or rows * n > gpu_board.CELLS):
+                                p.send_bytes(b"0")
+                                continue
+                            x, y = boards[p]
+                            board_run(x[:rows*n].reshape(rows, n), y[:rows])
+                            used = True
+                            state.value = 2
+                            p.send_bytes(b"B")
+                            continue
                         if (
                             state.value == 3
                             or time.monotonic() < pause.value
@@ -244,14 +295,17 @@ class Service:
         for _ in range(count):
             a, b = ctx.Pipe()
             buf = ctx.RawArray("d", 2 * (HISTORY + DRAWS))
-            clients.append((a, buf))
-            servers.append((b, buf))
+            extra = ()
+            if os.getenv("AUCTION_BOARD_GPU") == "1":
+                extra = (ctx.RawArray("H", gpu_board.SIZE),)
+            clients.append((a, buf, *extra))
+            servers.append((b, buf, *extra))
         self.shared = (clients, ctx.Value("i", 0), self.state, self.pause)
         self.proc = ctx.Process(
             target=serve, args=(servers, self.state, self.pause, self.stop), daemon=True
         )
         self.proc.start()
-        for p, _ in servers:
+        for p, *_ in servers:
             p.close()
 
     def status(self):
@@ -269,5 +323,5 @@ class Service:
         if self.proc.is_alive():
             self.proc.terminate()
             self.proc.join(1)
-        for p, _ in self.shared[0]:
+        for p, *_ in self.shared[0]:
             p.close()
