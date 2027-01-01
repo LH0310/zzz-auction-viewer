@@ -335,6 +335,12 @@ class Journal:
             if self.coverage and state.get("venue",PUBLIC.name)==self.coverage.rules.name:
                 score=self.coverage.describe(out)
                 if score:out['calibration']=score
+                out.pop("stageReference", None)
+                if (os.getenv("AUCTION_STAGE_REFERENCE") == "1"
+                        and not getattr(reader, "grid_disputed", False)):
+                    ref = self.coverage.reference(self.id, state, out)
+                    if ref:
+                        out["stageReference"] = ref
             model={k:v for k,v in out.items() if k not in ('ms','uiBoard')}
             changes={}
             if state!=self.state:changes['state']=state

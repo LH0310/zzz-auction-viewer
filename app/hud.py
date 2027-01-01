@@ -825,6 +825,9 @@ class HUD(Paint):
             self.txt(356,51,median_label(med),14 if mapped else 16,WHITE,'bold',83 if mapped else 109,'l',True,.5)
         if pending:
             if not floor:self.txt(325+span,51,'仅参考',11.5,YELLOW,'bold',65,'r')
+        elif x.get("stageReference") and not risk and "_delta" not in x:
+            label = ("参考 " if mapped else "校准参考 ") + median_label(x["stageReference"]["gross"])
+            self.txt(510 if mapped else 612,51,label,11.5,AQUA,"bold",70 if mapped else 143,"r")
         elif mapped and not (fixed and x.get('phase')=='bid'):
             extra=('回本 '+pct(risk.get('cover'))) if risk else ('已读 '+str(len(x.get('uiBoard') or [])))
             if progress and not risk and progress.get("batches"):
