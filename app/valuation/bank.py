@@ -299,8 +299,16 @@ class Bank:
                 grouped = first or (frozen and len(plan.category) >= 2 and len(facts) < 6
                                     and not any(t.get("region") for t in tiles))
                 primary = None
+                exhausted = None
                 if not grouped:
-                    primary = self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)
+                    from .ordered import PartitionLimit, SearchExhausted
+                    try:
+                        primary = self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)
+                    except PartitionLimit:
+                        raise
+                    except SearchExhausted as exc:
+                        # A spatial search miss can still have a valid grouped solution.
+                        exhausted = exc
                     if supported(primary):
                         return primary
                 # Sparse means can exhaust all physical proposals. Permit a
@@ -310,6 +318,8 @@ class Bank:
                 if supported(backup):
                     backup["layoutApproximation"] = True
                     return backup
+                if exhausted is not None:
+                    raise exhausted
                 if first:
                     checkpoint()
                     return self._estimate(tiles, facts, closed, weights, samples, confirmed, seed, quality)

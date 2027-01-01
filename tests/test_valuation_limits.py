@@ -41,3 +41,23 @@ def test_subtotal():
 if __name__ == "__main__":
     test_binding()
     test_subtotal()
+
+
+def test_mean_spatial_exhaustion_uses_group_solver():
+    from unittest.mock import patch
+    import pytest
+    from valuation.ordered import PartitionLimit, SearchExhausted
+
+    bank = Bank(room=WEALTHY.name)
+    tiles = [dict(x=0,y=0,w=1,h=1,q="S")]
+    facts = {8515: 298571.43, 8516: 273750, 8201: 24, 8203: 2}
+    with patch.object(bank, "_estimate", side_effect=[SearchExhausted(), dict(ess=12, layouts=8)]) as solve:
+        assert bank.estimate(tiles, facts)["layoutApproximation"]
+        assert solve.call_args.kwargs["groups"]
+    with patch.object(bank, "_estimate", side_effect=[SearchExhausted("miss"), None]):
+        with pytest.raises(SearchExhausted, match="miss"):
+            bank.estimate(tiles, facts)
+    with patch.object(bank, "_estimate", side_effect=PartitionLimit()) as solve:
+        with pytest.raises(PartitionLimit):
+            bank.estimate(tiles, facts)
+        solve.assert_called_once()

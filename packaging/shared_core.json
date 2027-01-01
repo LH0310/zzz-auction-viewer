@@ -44,7 +44,7 @@
   "app/selection_evidence.py": "2f60a880f9986ce0a683a2580e6d3d74e5e8b681e6cd4af9485e1da63b18fe16",
   "app/valuation/__init__.py": "7507fadb69bb61db20d2fdace5d464412496ec9cd5fcefdd15372cb6a4adfca9",
   "app/valuation/accelerator.py": "13d1cfa98a5aa64a15c6c1874bf45880eb0c12e50f54167d464e913c1fb788d8",
-  "app/valuation/bank.py": "d71912373ec9970524d7d251b41c8ea1d1d711c659c6aa85ca691cb68331f1e5",
+  "app/valuation/bank.py": "f7c3c0841307fd4a5bdc1ce2d19b84b3fa301318c7d45b1171a15fef30a8976a",
   "app/valuation/box_law.py": "bae1c0532530eab00e0ccc73c69654f01ad7d9db187d1faedc3434290cd49c9c",
   "app/valuation/calibrate.py": "e737e0e766f8c20d003d9083d2d6996e57afaf03845b2ab6bb3dde3762cf5d6a",
   "app/valuation/categories.py": "7e45ca5de276a6bd76115adf9591544d36d04f01c424b9631bbb7587e68b70e0",

@@ -161,13 +161,17 @@ def lookup(reader, info):
         return None
 
 
+def strong_match(hit):
+    return hit["score"] == hit["visible"] >= 8 and hit["gap"] >= 5
+
+
 def blend(info, hit, post):
     """Use a single historical price for strong matches. Keep pooled draws intact."""
     value = hit["value"]
     hist = info.get("hist")
     if hist and (not post or post.get("_hist") is not hist):
         return
-    strong = hit["score"] == hit["visible"] >= 8 and hit["gap"] >= 5
+    strong = strong_match(hit)
     if hist and not strong:
         v = np.rint(.9 * value + .1 * np.asarray(post["v"], dtype=float)).astype(np.int64)
         w = post["w"]

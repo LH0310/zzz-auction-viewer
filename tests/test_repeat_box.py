@@ -101,3 +101,42 @@ def test_bundled_history(tmp_path):
             assert ledger.repeat_index is None
         else:
             assert len(ledger.repeat_index.boxes) == len(data["boxes"]) == 4764
+
+
+def test_strong_match_before_mean_workers():
+    from unittest.mock import Mock, patch
+    from presentation import PriceAxis
+    from valuation.bank import Bank
+    from valuation.service import Evidence
+
+    i = next(j for j, row in enumerate(ITEMS) if row[2:4] == [1, 1])
+    grade, category, _, _, price = ITEMS[i]
+    reader = Reader()
+    reader.repeat_index = Index()
+    assert reader.repeat_index.add(10 * price, [(x, 0, 1, 1, i) for x in range(10)])
+    reader.room, reader.rules, reader.venue = True, WEALTHY, WEALTHY.name
+    reader.bank = Bank(room=WEALTHY.name)
+    reader.price_axis = PriceAxis(WEALTHY.name)
+    reader.stream = Mock()
+    reader.facts = {8515: price}
+    for phase, n in [('lot', 8), ('buy', 10), ('pub', 10), ('bid', 10)]:
+        reader.phase, reader.audit, reader.issue = phase, {}, None
+        reader.current = [dict(x=x,y=0,w=1,h=1,q=grade,c=category) for x in range(n)]
+        evidence = Evidence.capture('', reader.current, reader.facts, (0,0))
+        with patch('reader.scene_live.capture_live', return_value=evidence):
+            info = reader.update(None)
+        if phase == 'bid':
+            info = reader.final_view(info)
+        elif phase != 'pub':
+            assert reader.choose(phase, 3, [], info)['mode'] == 'pass'
+            reader.audit['lot_pending'] = 2
+            assert reader.choose(phase, 3, [], info)['lotPending'] == 2
+        assert info['repeatBox']['score'] == n and info['q'] == [10 * price] * 4
+    reader.stream.first.assert_not_called()
+    reader.facts = {8515: price + 50}
+    reader.phase, reader.audit = 'buy', {}
+    reader.stream.first.return_value = None
+    evidence = Evidence.capture('', reader.current, reader.facts, (0,0))
+    with patch('reader.scene_live.capture_live', return_value=evidence):
+        assert 'repeatBox' not in reader.update(None)
+    reader.stream.first.assert_called_once()

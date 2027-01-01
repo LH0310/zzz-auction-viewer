@@ -6,7 +6,7 @@ from time import perf_counter, thread_time
 os.environ.setdefault('OMP_NUM_THREADS','1')
 os.environ.setdefault('OPENBLAS_NUM_THREADS','1')
 import numpy as np
-from repeat_box import lookup, blend
+from repeat_box import lookup, blend, strong_match
 from game_rules import VENUES, PUBLIC, WEALTHY, BY_BUY, BY_STEP, MAX_RUSH_READING, MAX_CARD_READING
 from game_rules import CARDS, CATS, GRADES, ITEMS, ROLES, coins, txt, reveal_fields
 from infer import Bank
@@ -842,6 +842,22 @@ class Reader:
     if self.key!=key or (self.p is None and self.failed_evidence!=key):
         self.key=key;self.p=None;self.tiles=tiles
         if not self.issue:
+            # Revalidate against this frame, including newly disclosed means.
+            # Never put a single historical witness in the sampling pool.
+            if (self.phase in ("buy","pub","lot","bid") and self.repeat_index
+                    and not self.reset_vote and not self.endVotes and 8002 not in self.facts
+                    and not self.audit.get("grid_suspended") and self.key[2]==self.compiled_facts()):
+                hit=lookup(self,{})
+                if hit and strong_match(hit):
+                    info=valuation_view(None,tiles,hero=self.hero,phase=self.phase,facts=self.facts,
+                        spent=self.spent,reference=self.ref,closed=closed,identified=identified,
+                        unverified_rare=False,reveals={})
+                    # final_view builds the bid distribution from a fresh lookup.
+                    if self.phase!="bid":
+                        mixed=blend(info,hit,None)
+                        self.price_axis.remember(info,mixed)
+                    self.audit["strongRepeat"]=True
+                    return info
             async_mean=(self.stream and self.stream.safe(self) and self.stream.thread.is_alive()
                         and any(8500<=k<8600 for k in self.facts) and 8002 not in self.facts)
             # Offload the first purchase solve as well as later board changes.
@@ -1391,7 +1407,7 @@ class Reader:
  @staticmethod
  def static_view(x):
     return {k:v for k,v in x.items() if k in {
-        'hero','round','q','hist','progress','ess','facts','closed','visible','skill','space','cellPrice','unitNote',
+        'hero','round','q','hist','repeatBox','progress','ess','facts','closed','visible','skill','space','cellPrice','unitNote',
         'identified','joint','coarse','priorInfo','layoutApproximation','sceneTail','uiBoard','scanGap','catalogueChecked','approxCategory','layouts','aCells','aLarge','spent','reference','tail','highestGrade','gradeFact','rare','reveal','regions','anchors','packing'}}
  def finish_receipt(self,receipt):
     self.done=True
@@ -1986,6 +2002,12 @@ class Reader:
         and actionable and not self.audit.get("lot_lock")
         and not self.audit.get("lot_pending")):
         return out("pass","整箱价值已确定","无需再买线索",exactValue=True,**info)
+    if info.get("repeatBox") and self.audit.get("strongRepeat"):
+        locked=self.audit.get("lot_lock") or self.audit.get("lot_pending")
+        if locked:
+            return out("read",f"第 {locked} 张 · 竞价中","等待确认，勿重复出价或切换",lotPending=locked,**info)
+        hit=info["repeatBox"]
+        return out("pass","历史箱匹配 · 暂停购买",f'{hit["score"]}/{hit["visible"]} 件吻合 · 历史货值 '+coins(hit["value"]),**info)
     if actionable and not self.audit.get("lot_lock") and not self.audit.get("lot_pending"):
         hit=lookup(self,info)
         mixed=blend(info,hit,self.box if self.box is not None else self.p) if hit else None
