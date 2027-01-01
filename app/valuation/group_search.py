@@ -111,8 +111,16 @@ def residual(scope, fixed, pool, rate, count, paid, rng, cap, exact=None):
         goals[np.arange(len(goals)) != exact] = -1
     prices = PRICE[np.concatenate([pool] + fixed)]
     scale = int(np.gcd.reduce(prices)) or 1
-    top = min(60000, int(goals.max()) // scale)
-    if top < 0 or (1 + cap + len(fixed)) * (top + 1) > 2500000:
+    # A one-cell mean or category subtotal may require a subtotal above 3M on a 50-coin
+    # lattice. Use spare table capacity without increasing the cell budget.
+    rows = 1 + cap + len(fixed)
+    limit = 60000
+    if (scope.axis == 5 and scope.mean is not None) or (
+        scope.axis == 3 and scope.mean is None and goals.max() > limit * scale
+    ):
+        limit = max(limit, min(120000, 2500000 // rows - 1))
+    top = min(limit, int(goals.max()) // scale)
+    if top < 0 or rows * (top + 1) > 2500000:
         return
     dp = _residual_tables(top, scale, fixed, pool, rate, cap, mu)
     weights = []

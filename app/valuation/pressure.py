@@ -332,13 +332,17 @@ def load_snapshot(bank, filename, match, *, reader=None):
 
 
 def bind_default(reader, match):
-    """Bind both stages together when the venue is confirmed, including opening preloads."""
+    """Use dynamic proposals in both venues and final calibration only in newcomer."""
     from zipfile import BadZipFile
 
     bank = reader.bank
     vars(bank).pop("pressure_error", None)
     try:
         load_snapshot(bank, MODEL_PATH, match, reader=reader)
+        # Keep joint snapshot validation and the proposal model. Wealthy
+        # final bids use the unadjusted posterior, including after preloads.
+        if bank.room == WEALTHY.name:
+            reader.position_model = None
     except (
         OSError,
         ValueError,
