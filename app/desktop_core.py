@@ -239,6 +239,7 @@ def capture_failure(exc):
     import re
     message=str(exc).lower()
     code=getattr(exc,'winerror',None)
+    if not isinstance(code,int):code=getattr(exc,'hresult',None)
     match=re.search(r'\b0x([0-9a-f]{8})\b',message)
     if not isinstance(code,int):code=int(match[1],16) if match else None
     if isinstance(exc,ValueError) and message=='需要游戏窗口':kind='target_changed'
@@ -293,6 +294,12 @@ class CaptureSession:
         if len(self.failures)>5:del self.failures[2]  # Keep initial and latest attempts.
         reason=failure['reason']
         self.error='捕获失败 · 设置里导出诊断'
+        if self.profile=='print_window':
+            self.profile='default'
+        elif reason=='capture_item' and self.profile=='default':
+            self.profile='print_window'
+            self.error='正在尝试窗口兼容捕获'
+            return
         if reason=='access_denied':
             self.error='访问被拒 · 请检查窗口捕获权限'
         elif reason=='target_changed':
@@ -347,8 +354,13 @@ class CaptureSession:
                 return
             ready.set()
             if not stream.ctrl:return
-            release.wait()
-            stream.stop()
+            try:
+                if stream.profile=='print_window':
+                    stream.pump(release)
+                else:
+                    release.wait()
+            finally:
+                stream.stop()
         thread=threading.Thread(target=run,daemon=True,name='window-connect')
         self.jobs.append(thread)
         thread.start()

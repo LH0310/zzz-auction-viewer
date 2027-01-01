@@ -52,3 +52,87 @@ def test_version_channels():
         with pytest.raises(ValueError):
             display_version(invalid, BUILD)
     assert identity()['build'] == BUILD
+
+
+def test_capture_item_compatibility():
+    import threading
+    profiles=[]
+    stopped=threading.Event()
+    class Stream:
+        ctrl=packet=error=None
+        def attach(self,hwnd):
+            profiles.append(self.profile)
+            if self.profile!='print_window':
+                raise Exception('Failed to convert item to GraphicsCaptureItem')
+            self.ctrl=True
+        def pump(self,release):
+            self.packet=91
+            self.event.set()
+            release.wait()
+        def stop(self):
+            if self.ctrl:stopped.set()
+    session=CaptureSession(Stream,19045)
+    try:
+        for i in range(3):
+            session.poll(91,i)
+            assert session.starting[2].wait(2)
+            assert session.poll(91,i+.1)==(i==2)
+        assert profiles==['no_interval','default','print_window']
+        assert session.event.wait(2) and session.packet==91
+        session.failed(dict(reason='frame_error'))
+        assert session.profile=='default'
+    finally:
+        session.stop()
+    assert stopped.wait(2)
+    exc=Exception('GraphicsCaptureItem')
+    exc.hresult=-2147024891
+    session.failed(capture_failure(exc))
+    assert session.profile=='default' and session.failures[-1]['reason']=='access_denied'
+
+
+def test_print_window_client():
+    import sys
+    if sys.platform!='win32':
+        import pytest
+        pytest.skip('Requires a Windows desktop')
+    import tkinter as tk
+    import time
+    from window_scale import initialize
+    from native_capture import WindowFeed,ancestor
+    assert initialize()
+    root=tk.Tk()
+    root.geometry('1600x900')
+    root.configure(bg='blue')
+    tile=tk.Frame(root,bg='red')
+    tile.place(x=0,y=0,width=800,height=450)
+    root.update()
+    hwnd=ancestor(root.winfo_id(),2)
+    class Fixture(WindowFeed):
+        def attach(self,hwnd):
+            super().attach(hwnd,fixture=True)
+    session=CaptureSession(Fixture,19045)
+    session.profile='print_window'
+    try:
+        session.poll(hwnd,time.monotonic())
+        end=time.monotonic()+5
+        while time.monotonic()<end and session.packet is None:
+            root.update()
+            session.poll(hwnd,time.monotonic())
+            time.sleep(.01)
+        assert session.packet is not None,(session.error,session.failures)
+        im=session.packet[1]
+        assert im.shape==(480,852,3)
+        assert tuple(im[100,100])==(0,0,255)
+        assert tuple(im[360,600])==(255,0,0)
+        tile.configure(bg='blue')
+        end=time.monotonic()+2
+        while time.monotonic()<end and session.packet:
+            root.update()
+            time.sleep(.01)
+        assert session.packet is None and session.current.error=='未收到有效游戏画面'
+    finally:
+        session.stop()
+        root.destroy()
+        for job in session.jobs:
+            job.join(2)
+            assert not job.is_alive()

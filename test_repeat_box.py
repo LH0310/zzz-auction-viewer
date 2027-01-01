@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 import numpy as np
 from game_rules import ITEMS, WEALTHY, PUBLIC
-from repeat_box import Index, lookup
+from repeat_box import Index, blend, lookup
 from reader import Reader
 from decision.final import ceiling
 from valuation.posterior import distribution
@@ -41,8 +41,9 @@ def test():
     info = dict(hist=hist, phase="bid", round=4)
     for _ in range(2):
         view = r.final_view(info)
-        assert view["cap"] == ceiling(.9*gross + .1*3000000, WEALTHY)
-        assert view["repeatBox"]["weight"] == .9 and hist["mean"] == 3000000
+        assert view["cap"] == ceiling(gross, WEALTHY)
+        assert view["q"] == [gross] * 4
+        assert view["repeatBox"]["weight"] == 1 and hist["mean"] == 3000000
     assert r.choose("buy", 2, [], dict(info, phase="buy"))["mode"] == "pass"
     r.p = None
     assert r.final_view({})["cap"] == ceiling(gross, WEALTHY)
@@ -52,7 +53,36 @@ def test():
     assert not idx.match(tiles, {})
 
 
+def test_weight_boundaries():
+    post = dict(v=np.array([2_000_000, 4_000_000]), w=np.array([.5, .5]))
+    hist = post["_hist"] = distribution(post)
+    hit = dict(value=8_000_000, visible=8, score=8, gap=5)
+    info = dict(hist=hist)
+    mixed = blend(info, hit, post)
+    assert info["repeatBox"]["weight"] == 1
+    assert info["q"] == [hit["value"]] * 4
+    assert info["hist"]["mean"] == hit["value"]
+    assert mixed["v"].tolist() == [hit["value"]] and mixed["w"].tolist() == [1.]
+
+    # A smaller lead or a partial match still needs the normal posterior.
+    for weaker in (dict(hit, gap=4), dict(hit, score=9, visible=10)):
+        info = dict(hist=hist)
+        mixed = blend(info, weaker, post)
+        assert info["repeatBox"]["weight"] == .9
+        assert info["hist"]["mean"] == 7_500_000
+        assert mixed["v"].tolist() == [7_400_000, 7_600_000]
+    assert post["v"].tolist() == [2_000_000, 4_000_000] and hist["mean"] == 3_000_000
+
+    # A stale snapshot cannot authorize even a strong match.
+    stale = dict(hist=hist.copy())
+    assert blend(stale, hit, post) is None and "repeatBox" not in stale
+    fallback = {}
+    blend(fallback, dict(hit, gap=4), None)
+    assert fallback["repeatBox"]["weight"] == 1 and fallback["q"] == [hit["value"]] * 4
+
+
 if __name__ == "__main__":
+    test_weight_boundaries()
     test()
 
 

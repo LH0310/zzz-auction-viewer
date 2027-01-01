@@ -1,11 +1,12 @@
-"""Windows Graphics Capture bound exclusively to the selected HWND."""
+"""Window capture bound exclusively to the selected HWND."""
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
 import sys,time,threading
-from desktop_core import belongs,guards,capture_region,capture_profile,capture_options
+from desktop_core import belongs,guards,capture_region,capture_profile,capture_options,capture_failure
 from window_scale import physical_coordinates
 import cv2 as cv
+import numpy as np
 
 
 from windows_capture import WindowsCapture
@@ -67,6 +68,43 @@ def boxes(hwnd):
               pt.y+rect.bottom>=mon.bottom) else display.work
     return ((pt.x,pt.y,pt.x+rect.right,pt.y+rect.bottom),(z.left,z.top,z.right,z.bottom),
             (max(0,pt.x-bounds.left),max(0,pt.y-bounds.top),rect.right,rect.bottom))
+# PrintWindow renders only the target client into a private, top-down DIB.
+# Never use a screen DC or copy pixels from the desktop.
+gdi=c.windll.gdi32
+memory_dc=bind(gdi,'CreateCompatibleDC',w.HDC,w.HDC)
+delete_dc=bind(gdi,'DeleteDC',w.BOOL,w.HDC)
+dib=bind(gdi,'CreateDIBSection',w.HANDLE,w.HDC,c.c_void_p,w.UINT,c.POINTER(c.c_void_p),w.HANDLE,w.DWORD)
+select=bind(gdi,'SelectObject',w.HANDLE,w.HDC,w.HANDLE)
+delete_object=bind(gdi,'DeleteObject',w.BOOL,w.HANDLE)
+render=bind(c.WinDLL('user32',use_last_error=True),'PrintWindow',w.BOOL,w.HWND,w.HDC,w.UINT)
+
+def print_client(hwnd,width,height):
+    import struct
+    if min(width,height)<1 or width*height>33554432:
+        raise ValueError('Invalid client size')
+    header=struct.pack('<IiiHH6I',40,width,-height,1,32,0,0,0,0,0,0)
+    dc=memory_dc(None)
+    if not dc:raise OSError('CreateCompatibleDC')
+    bitmap=old=None
+    try:
+        bits=c.c_void_p()
+        bitmap=dib(dc,header,0,c.byref(bits),None,0)
+        if not bitmap or not bits.value:raise OSError('CreateDIBSection')
+        old=select(dc,bitmap)
+        if not old:raise OSError('SelectObject')
+        c.set_last_error(0)
+        if not render(hwnd,dc,3):  # PW_CLIENTONLY | PW_RENDERFULLCONTENT
+            code=c.get_last_error()
+            if code:raise c.WinError(code)
+            raise OSError('PrintWindow failed')
+        gdi.GdiFlush()
+        data=(c.c_ubyte*(width*height*4)).from_address(bits.value)
+        return np.ctypeslib.as_array(data).reshape(height,width,4).copy()
+    finally:
+        if old:select(dc,old)
+        delete_dc(dc)
+        if bitmap:delete_object(bitmap)
+
 class WindowFeed:
     def __init__(self):
         self.profile=capture_profile(sys.getwindowsversion().build)
@@ -76,7 +114,7 @@ class WindowFeed:
     def stop(self):
         self.handle=None;self.serial+=1;self.packet=None;self.previous=0;self.geometry=None
         ctrl=self.ctrl;self.ctrl=None;self.error=None
-        if ctrl:
+        if ctrl and self.profile!='print_window':
             try:ctrl.stop()
             except Exception:pass
         self.capture=None
@@ -86,6 +124,9 @@ class WindowFeed:
             raise ValueError('需要游戏窗口')
         self.handle=hwnd;self.process=pid(hwnd)
         serial=self.serial
+        if self.profile=='print_window':
+            self.ctrl=True
+            return
         capture=WindowsCapture(window_hwnd=hwnd,**capture_options(self.profile))
         @capture.event
         def on_frame_arrived(frame,control):
@@ -97,32 +138,59 @@ class WindowFeed:
                 box=boxes(hwnd)
                 if not box:
                     self.error='无法核对窗口物理尺寸';self.packet=None;return
-                size=(frame.width,frame.height)
-                self.geometry=dict(frame=size,client=box[2])
-                try:x,y,wid,ht=capture_region(size,box[2])
-                except ValueError as error:
-                    self.error=str(error);self.packet=None;return
-                self.geometry['crop']=(x,y,wid,ht)
-                a=frame.frame_buffer
-                if a.shape[0]<y+ht or a.shape[1]<x+wid:
-                    self.error='捕获尺寸变化，正在重新对齐';self.packet=None;return
-                b=cv.resize(a[y:y+ht,x:x+wid],(852,480),interpolation=cv.INTER_AREA if wid>1200 else cv.INTER_LINEAR)
-                im=cv.cvtColor(b,cv.COLOR_BGRA2BGR)
-                im[463:480,710:852]=0
-                if self.serial==serial:
-                    original=None
-                    if self.settlement_observer is not None:
-                        try:
-                            original=self.settlement_observer(now, im, a[y:y+ht,x:x+wid])
-                        except Exception as error:
-                            self.geometry["settlementError"]=type(error).__name__
-                    self.error=None;self.packet=(now,im,guards(im),original);self.event.set()
+                self.publish(frame.frame_buffer,box,now,serial,(frame.width,frame.height))
             except Exception as exc:self.error=type(exc).__name__
         @capture.event
         def on_closed():
             if self.serial==serial:self.error='游戏窗口已关闭';self.packet=None
         self.capture=capture
         self.ctrl=capture.start_free_threaded()
+
+    def pump(self,release):
+        # PrintWindow is synchronous. Keep it inside the bounded connection
+        # worker, including when the target hangs or the UI retires this feed.
+        hwnd,serial=self.handle,self.serial
+        while not release.is_set():
+            now=time.monotonic()
+            try:
+                box=boxes(hwnd)
+                if not box or u.IsIconic(hwnd) or pid(hwnd)!=self.process:
+                    self.packet=None;self.error='游戏窗口已变化'
+                else:
+                    a=print_client(hwnd,*box[2][2:])
+                    if release.is_set():return
+                    if pid(hwnd)!=self.process or box!=boxes(hwnd) or u.IsIconic(hwnd):
+                        self.packet=None;self.error='正在重新对齐窗口'
+                    elif time.monotonic()-now>.5 or cv.meanStdDev(a)[1][:3].max()<1:
+                        self.packet=None;self.error='未收到有效游戏画面'
+                    else:
+                        self.publish(a,box,now,serial,box[2][2:])
+            except Exception as exc:
+                self.error=type(exc).__name__;self.packet=None
+                self.failure=capture_failure(exc)
+                release.wait()
+                return
+            release.wait(max(.01,.1-(time.monotonic()-now)))
+
+    def publish(self,a,box,now,serial,size):
+        self.geometry=dict(frame=size,client=box[2])
+        try:x,y,wid,ht=capture_region(size,box[2])
+        except ValueError as error:
+            self.error=str(error);self.packet=None;return
+        self.geometry['crop']=(x,y,wid,ht)
+        if a.shape[0]<y+ht or a.shape[1]<x+wid:
+            self.error='捕获尺寸变化，正在重新对齐';self.packet=None;return
+        b=cv.resize(a[y:y+ht,x:x+wid],(852,480),interpolation=cv.INTER_AREA if wid>1200 else cv.INTER_LINEAR)
+        im=cv.cvtColor(b,cv.COLOR_BGRA2BGR)
+        im[463:480,710:852]=0
+        if self.serial==serial:
+            original=None
+            if self.settlement_observer is not None:
+                try:
+                    original=self.settlement_observer(now, im, a[y:y+ht,x:x+wid])
+                except Exception as error:
+                    self.geometry["settlementError"]=type(error).__name__
+            self.error=None;self.packet=(now,im,guards(im),original);self.event.set()
 
 
 # Only the Tk overlay created on this thread is configured. Keep the
