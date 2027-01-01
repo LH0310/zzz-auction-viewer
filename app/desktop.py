@@ -180,6 +180,8 @@ class Viewer:
                    mode=self.latest.get('mode'),reader_alive=self.worker.thread.is_alive())
         opening = self.rounds.log._opening
         value["historyReady"] = bool(opening and opening.done() and not opening.exception())
+        if value["historyReady"]:
+            value["repeatBoxes"] = len(opening.result()[1].repeat_index.boxes)
         value["failureFrames"]=self.rounds.archive.status()
         peer=self.worker.stream.peer
         if peer:

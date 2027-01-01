@@ -299,6 +299,10 @@ class Coverage:
                         except (OSError,ValueError,TypeError,KeyError):pass
                     self.add(obj)
             except (OSError,ValueError,TypeError,KeyError):continue
+        if self.rules == WEALTHY:
+            from repeat_box import add_local
+            add_local(self.repeat_index, folder, game)
+
     def describe(self,model):
         tag=stage(model.get('phase'),model)
         if tag and model.get('q') and model.get('round'):

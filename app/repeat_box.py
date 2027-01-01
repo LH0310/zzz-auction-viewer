@@ -129,6 +129,24 @@ def load(before):
         return Index()
 
 
+def add_local(index, folder, before):
+    """Append optional local matches after the bundled and personal history."""
+    import hashlib
+    path = Path(folder) / "wealthy-r14-extra.json"
+    try:
+        if path.is_symlink() or path.stat().st_size > 1024 * 1024:
+            return 0
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != "2fe3304cf3810d03d500220c7cd166dca68d985fe616a2d3baab16c18fa533b6":
+            return 0
+        data = json.loads(raw)
+        if data["venue"] != WEALTHY.name or data["before"] > before:
+            return 0
+        return sum(index.add(value, rows) for value, rows in data["boxes"])
+    except (OSError, *INVALID):
+        return 0
+
+
 def lookup(reader, info):
     index = getattr(reader, "repeat_index", None)
     if (not index or reader.rules != WEALTHY or not reader.room or reader.collection.conflict
