@@ -11,3 +11,14 @@
 ## 源码校验
 
 在源码目录运行 `python packaging/shared_core.py` 可核对随包文件清单和摘要。Windows 打包时会再次校验归档。
+
+## 源码测试
+
+回归测试集中在 `tests/`。按 README 准备好默认运行资源后，在仓库根目录用同一个 Python 环境运行以下命令。
+
+```sh
+python -m pip install pytest
+python -m pytest -q tests
+```
+
+单独检查窗口连接可运行 `python -m pytest -q tests/test_connection.py`。实际窗口捕获测试需要 Windows 桌面。CUDA 格盘测试默认检查 CPU 路径，设置环境变量 `AUCTION_BOARD_GPU=1` 后会要求可用的 NVIDIA 设备和 CUDA 服务。

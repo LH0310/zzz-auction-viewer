@@ -7,13 +7,13 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "app"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from game_rules import ITEMS
 from valuation import accelerator as acc
 from valuation.bank import Bank
 
 
-def check():
+def test_board_gpu():
     ids = np.random.default_rng(52).integers(len(ITEMS)+1, size=(4096, 48), dtype=np.uint16)
     ref = Bank(ids.copy())
     service = None
@@ -40,4 +40,4 @@ def check():
 
 
 if __name__ == "__main__":
-    check()
+    test_board_gpu()

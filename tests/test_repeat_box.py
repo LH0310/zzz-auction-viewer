@@ -91,7 +91,7 @@ def test_bundled_history(tmp_path):
     from pathlib import Path
     from repeat_box import SEED, load
     from round_log import Coverage
-    data = json.loads((Path(__file__).parent / "app" / SEED).read_bytes())
+    data = json.loads((Path(__file__).parents[1] / "app" / SEED).read_bytes())
     assert set(data) == {"venue", "before", "boxes"}
     assert not load("20200101-000000").boxes
     for rules in (PUBLIC, WEALTHY):

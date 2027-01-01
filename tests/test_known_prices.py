@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "app"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from decision.information import quote
 from decision.random_clues import duplicate_risk
 from game_rules import GRADES

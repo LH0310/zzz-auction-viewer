@@ -12,23 +12,12 @@ GROUPS = ("app/valuation/", "app/recognition/", "rust/")
 FIXED = """bid_welcome replay_failures adaptive alerts box_stream contour_cuda contour_v2 game_rules grid_geometry infer
 peer refine decision/auction_edge decision/bid_preference decision/menu decision/random_clues decision/clue_value decision/information selection_evidence perf_log sampling_panel worker_schedule""".split()
 MAP = {f"app/{name}.py": f"app/{name}.py" for name in FIXED}
-MAP.update({"tests/test_failure_frames.py": "test_failure_frames.py",
-            "app/valuation/auction_cpu.dll": "trained/auction_cpu.dll",
+SHARED_TESTS = """failure_frames complete_reveals rush_resume catalogue_position candidate_tilt
+clue_review picture_review opening_menu pooled_evidence residual_prices adaptive bid_preference
+bid_welcome evidence_equivalence layout_recovery""".split()
+MAP.update({f"tests/test_{name}.py": f"tests/test_{name}.py" for name in SHARED_TESTS})
+MAP.update({"app/valuation/auction_cpu.dll": "trained/auction_cpu.dll",
             "app/whole/vectors.npz": "trained/vectors.npz",
-            "tests/test_complete_reveals.py": "test_complete_reveals.py",
-            "tests/test_rush_resume.py": "test_rush_resume.py",
-            "tests/test_catalogue_position.py": "test_catalogue_position.py",
-            "tests/test_candidate_tilt.py": "test_candidate_tilt.py",
-            "tests/test_clue_review.py": "test_clue_review.py",
-            "tests/test_picture_review.py": "test_picture_review.py",
-            "tests/test_opening_menu.py": "test_opening_menu.py",
-            "tests/test_pooled_evidence.py": "test_pooled_evidence.py",
-            "tests/test_residual_prices.py": "test_residual_prices.py",
-            "tests/test_adaptive.py": "test_adaptive.py",
-            "tests/test_bid_preference.py": "test_bid_preference.py",
-            "tests/test_bid_welcome.py": "test_bid_welcome.py",
-            "tests/test_evidence_equivalence.py": "test_evidence_equivalence.py",
-            "tests/test_layout_recovery.py": "test_layout_recovery.py",
             "cuda/contour.cu": "cuda/contour.cu"})
 for name in ("weight.ptx", "contour_cuda.ptx", "contour_v2.npz", "cells.npz",
              "position_pressure.npz", "edges.npz", "regions.npz", "items23.npz", "fingerprints.npz",

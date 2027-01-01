@@ -53,8 +53,6 @@
 !/app/journal.py
 !/app/log_storage.py
 !/app/profile_upgrade.py
-!/test_profile_upgrade.py
-!/test_log_retention.py
 !/app/hardware.py
 !/app/benchmark.py
 !/app/learning_gate.py
@@ -154,16 +152,12 @@
 !/requirements.txt
 !/rust/kernels.rs
 !/rust/residual.rs
-!/test_pooled_evidence.py
-!/test_residual_prices.py
 .venv/
 __pycache__/
 logs/
 !/local_data.py
 !/setup_assets.py
 !/app/profile_mode.py
-!/test_setup.py
-!/test_clue_skip.py
 !/app/icon_vectors.py
 !/runtime.ps1
 !/trained.sha256
@@ -175,15 +169,6 @@ logs/
 runtime/
 !/trained/regions.npz
 !/trained/position_pressure.npz
-!/test_complete_reveals.py
-!/test_empty_reveals.py
-!/test_rush_resume.py
-!/test_catalogue_position.py
-!/test_candidate_tilt.py
-!/test_clue_review.py
-!/test_picture_review.py
-!/test_opening_menu.py
-!/test_bid_labels.py
 !/trained/cells.npz
 !/trained/edges.npz
 !/trained/vectors.npz
@@ -199,15 +184,12 @@ runtime/
 !/docs/images/lot.png
 !/docs/images/settings.png
 !/app/recognition/history_panel.py
-!/test_history_panel.py
 !/app/valuation/group_search.py
 !/app/valuation/integer_groups.py
 !/LICENSE
-!/test_connection.py
 !/.github/ISSUE_TEMPLATE/connection.md
 !/AGENTS.md
 !/app/diagnostics.py
-!/test_full_picture.py
 !/trained/fingerprints.npz
 !/trained/items23.npz
 !/trained/s_catalog.npz
@@ -217,7 +199,6 @@ runtime/
 
 !/app/match_diagnostic.py
 !/app/replay_diagnostic.py
-!/test_match_diagnostic.py
 !/app/adaptive.py
 !/app/sampling_panel.py
 !/app/valuation/accelerator.py
@@ -229,16 +210,12 @@ runtime/
 !/trained/weight.ptx
 !/packaging/shared_core.py
 !/packaging/shared_core.json
-!/test_adaptive.py
-!/test_layout_recovery.py
-!/test_shared.py
 !/app/valuation/position.py
 !/app/valuation/pressure.py
-!/test_evidence_equivalence.py
-!/test_failure_frames.py
 
 !app/decision/hourly.py
 !app/repeat_box.py
 !app/wealthy-boxes.json
-!test_repeat_box.py
-!test_display_fixes.py
+
+!/tests/test_*.py
+!/tests/conftest.py

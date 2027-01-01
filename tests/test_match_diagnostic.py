@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0,str(Path(__file__).resolve().parent/'app'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from match_diagnostic import export_match
 from replay_diagnostic import load, request, solve, wait_span
 

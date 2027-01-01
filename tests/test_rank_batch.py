@@ -5,13 +5,13 @@ from unittest.mock import patch
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "app"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from game_rules import ITEMS, NEWCOMER_RULES
 from valuation.bank import Bank
 from valuation.constraints import rank_draw, _batch_rank
 
 
-def check():
+def test_rank_batch():
     layout = Bank(room=NEWCOMER_RULES.name).layout
     rng = np.random.default_rng(747)
     ids = np.repeat(rng.integers(len(ITEMS), size=(128, 16)), 12, 0)
@@ -37,4 +37,4 @@ def check():
 
 
 if __name__ == "__main__":
-    check()
+    test_rank_batch()

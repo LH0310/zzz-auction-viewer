@@ -3,7 +3,7 @@ import runpy
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class SharedCore(unittest.TestCase):
@@ -15,7 +15,7 @@ class SharedCore(unittest.TestCase):
             return (ROOT/name).read_bytes()
         verify = shared["verify"]
         verify(read, paths)
-        for key in ("app/reader.py","app/box_stream.py","trained/weight.ptx","trained/auction_cpu.dll"):
+        for key in ("tests/test_adaptive.py","app/reader.py","app/box_stream.py","trained/weight.ptx","trained/auction_cpu.dll"):
             with self.assertRaises(ValueError):
                 verify(lambda n:b"changed" if n==key else read(n),paths)
         with self.assertRaises(ValueError):
@@ -73,9 +73,10 @@ class ModelBinding(unittest.TestCase):
                 r.bank = Bank(room=rules.name)
                 j.bind(r, rules)
                 self.assertEqual(hasattr(r.bank, "pressure"), expected)
-                self.assertEqual(r.position_model is not None, expected)
-                if expected:
+                self.assertEqual(r.position_model is not None, rules == NEWCOMER_RULES and expected)
+                if r.position_model is not None:
                     self.assertEqual(r.position_model.room, rules.name)
+                if expected:
                     self.assertEqual(r.bank.pressure["room"], rules.name)
 
     def test_explicit_category_diagnostic(self):

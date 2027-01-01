@@ -1,7 +1,7 @@
 """Private offer and skill history regressions using synthetic OCR only."""
 import sys
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parent/"app"))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"app"))
 from unittest.mock import patch
 import numpy as np
 from reader import Reader

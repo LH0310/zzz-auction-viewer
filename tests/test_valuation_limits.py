@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "app"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from game_rules import NEWCOMER_RULES, WEALTHY
 from valuation import pressure
 from valuation.bank import Bank
