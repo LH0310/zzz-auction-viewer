@@ -13,6 +13,20 @@ SPARSE_QUOTE = "可行样本不足，暂不为随机线索报价"
 def quote(catalogue, k, p, round_no=4, reach=None, spent=0):
     """Marginal decision value, conditional on the later free skill observations."""
     rules_for(p)
+    seen = p.get("seen", ())
+    if k in seen:
+        return 0, "这条数字已知"
+    # The mean is rounded to cents. Even at 120 items, the rounding
+    # interval contains at most one catalogue subtotal (50-coin units).
+    for i in range(2, len(GRADES)):
+        total, mean = 8301 + i, 8500 + i
+        if k not in (total, mean):
+            continue
+        grade = GRADES[i]
+        complete = grade in p.get("closed", ()) and grade not in p.get("regions", ())
+        if (complete or 8202 + i in seen) and (mean if k == total else total) in seen:
+            p.setdefault("_precision", {})[k] = dict(known=True)
+            return 0, "已知件数和价格，可直接算出"
     if p.get("cellPrice"):
         if p["cellPrice"]["exact"]:
             return 0, "全箱货值已由均价确定"
@@ -58,21 +72,12 @@ def _quote(catalogue, k, p, round_no, reach, spent):
     closed = p["closed"]
     w = p["w"]
     v = p["v"]
-    if k in p["seen"]:
-        return 0, "这条数字已知"
     # These are exact consequences of a complete grade reveal.
     target = next(
         (g for j, g in enumerate(GRADES) if k in (3001 + j, 8202 + j) or (j and k == 8101 + j)), None
     )
     if target and target in closed and (target not in p.get("regions", ()) or 8102 <= k <= 8105):
         return 0, target + " 级轮廓已读全，可直接算出"
-    for i, g in enumerate(GRADES[:3]):
-        if (
-            g in closed
-            and g not in p.get("regions", ())
-            and ((k == 8500 + i and 8301 + i in p["seen"]) or (k == 8301 + i and 8500 + i in p["seen"]))
-        ):
-            return 0, "已知件数和价格，可直接算出"
 
     def buckets(x, size=9):
         order = x.argsort()

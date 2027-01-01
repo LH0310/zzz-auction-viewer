@@ -138,6 +138,8 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
                 why = "未测出稳定的额外竞拍收益"
         if precision and precision.get("sameGrade"):
             hint = "品质已推得 " + precision["sameGrade"]
+        if precision and precision.get("duplicateRisk", 0) >= .01:
+            why = f"抽中已知信息约 {precision['duplicateRisk']:.1%} · {why}"
         if price is None or (price == 0 and phase != "buy") or price % 100:
             missing.append(str(j + 1) + " 价格")
             price = None

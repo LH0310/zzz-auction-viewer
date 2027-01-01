@@ -277,6 +277,21 @@ def dense_codes(signal):
     return np.unique(signal, return_inverse=True)[1].reshape(signal.shape)
 
 
+def duplicate_risk(post, live, op):
+    # Rank draws still include known ties. Average within each box first.
+    at=post.get('at')
+    if at is None:return None
+    known={'s':post.get('visible_positions',()),'q':post.get('known_grades',{}),
+           'c':post.get('known_categories',()),'p':post.get('known_items',())}
+    visible=set.intersection(*(set(known[f]) for f in FIELDS[op]))
+    if not visible:return 0.
+    rows,cols=np.nonzero(live)
+    hit=np.isin(at[rows,cols],list(visible))
+    n=len(live)
+    rate=np.bincount(rows[hit],minlength=n)/np.maximum(1,np.bincount(rows,minlength=n))
+    return float(np.clip(post['w']@rate,0,1))
+
+
 def evaluate(post, op, draw, future, utility, folds, items, stage=4, *, family=2, free=0, prepared=None):
     # Uniform among all ties, not a single simulated draw per box.
     # Random cards are modelled as sampling only targets missing a field. A reveal
@@ -381,6 +396,10 @@ def evaluate(post, op, draw, future, utility, folds, items, stage=4, *, family=2
         "meanPool": float(w @ n),
         "hitA": float(w @ ((live & (bank.q == 3)).sum(1) / np.maximum(n, 1))),
     }
+    if family in (14,15,16) and draw==1:
+        key=('duplicate',family,op)
+        if key not in prepared:prepared[key]=duplicate_risk(post,live,op)
+        if prepared[key] is not None:info['duplicateRisk']=prepared[key]
     if whole_grade:
         # Chance of at least one S/Z, over the entire hand. A short or
         # empty pool contributes only the items that can actually appear.
