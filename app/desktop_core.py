@@ -160,7 +160,7 @@ class Rounds:
             self.reader.started=True
             self.active=True;self.after=False;self.match+=1;self.zero=False
             self.log.begin(self.reader)
-            if self.defer and phase == "buy" and getattr(self.reader,"stream",None):
+            if self.defer and getattr(self.reader,"stream",None):
                 self.log.prepare_opening(self.reader)
         if phase!='idle':self.last_seen=now
         self.reader.options(role,reach)

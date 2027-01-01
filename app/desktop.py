@@ -64,6 +64,7 @@ class Analyzer:
         self.stream=self.rounds.reader.stream=desktop_stream(NATIVE)
         if os.getenv("AUCTION_PEER","0")!="0" and folder is None:
             self.stream.attach(NATIVE/"sampler-peer.json")
+        self.rounds.log.warm_opening()
         self.price_wake=threading.Event()
         self.commands=ReaderCommands()
         self.options=(prefs["role"],prefs["reach"])
@@ -177,6 +178,8 @@ class Viewer:
                    update=self.pending,screen=[u.GetSystemMetrics(0),u.GetSystemMetrics(1)],
                    geometry=self.feed.geometry,stage=self.rounds.detected if self.feed.packet else None,
                    mode=self.latest.get('mode'),reader_alive=self.worker.thread.is_alive())
+        opening = self.rounds.log._opening
+        value["historyReady"] = bool(opening and opening.done() and not opening.exception())
         value["failureFrames"]=self.rounds.archive.status()
         peer=self.worker.stream.peer
         if peer:

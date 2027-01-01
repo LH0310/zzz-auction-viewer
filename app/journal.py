@@ -30,6 +30,7 @@ class Journal:
         self.coverage=None;self.by_venue={};self.round_error=False
         self.grids=None;self.grid_stats=None
         self.pending=[]
+        self._opening=None
         self.writer=None
         self.monitor=False;self.recorder=None
         self.hardware=None;self.benchmark=None
@@ -46,6 +47,10 @@ class Journal:
         job.pending=[];job.writer=None;job.by_venue={};job.coverage=None
         job.finished_ms=round(1000*(time.monotonic()-self.tick))
         self.pending.append(self.writer.submit(job.finish,reason))
+        if self._opening is not None and reason != "shutdown":
+            # No active reader owns this ledger after the match ends.
+            self.coverage = None
+            self.warm_opening(self.pending[-1])
         self.file=self.grids=self.collection=self.bid_tape=self.settlement_image=None
     def collect(self):
         # Only the capture thread updates history. A late receipt can be
@@ -105,55 +110,69 @@ class Journal:
             # providing the reader. Live readers always bind on confirmation.
             self.bind(reader,PUBLIC)
         return self.status()
-    def prepare_opening(self, reader):
-        # Do not share the mutable reader, its ledger, or a pending settlement
-        # with the worker. Only the exact current match can consume the result.
+    def warm_opening(self, settlement=None):
+        """One serial owner reads history once, then folds in completed games."""
         from concurrent.futures import ThreadPoolExecutor
         from types import SimpleNamespace
-        from game_rules import WEALTHY
         from valuation.bank import Bank
 
-        if self.pending or self.failed or not self.id:
+        if self._opening is None:
+            self._preparer = ThreadPoolExecutor(1, thread_name_prefix="opening")
+            self._history = Journal(self.folder)
+        elif settlement is None:
             return
-        key, folder = self.id, self.folder
+        history = self._history
+        cutoff = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
 
         def build():
             start = time.perf_counter()
-            isolated = Journal(folder)
-            isolated.id = key
+            if settlement is not None:
+                sample = settlement.result().get("sample")
+                if sample and recorded_venue(sample) == WEALTHY.name and history.coverage:
+                    history.coverage.add(sample)
+            history.id = cutoff
             target = SimpleNamespace(bank=Bank(room=WEALTHY.name))
-            isolated.bind(target, WEALTHY)
-            return isolated.coverage, target, round(1000*(time.perf_counter()-start))
+            history.bind(target, WEALTHY)
+            return cutoff, history.coverage, target, round(1000*(time.perf_counter()-start))
 
-        if not hasattr(self, "_preparer"):
-            self._preparer = ThreadPoolExecutor(1, thread_name_prefix="opening")
-        future = self._preparer.submit(build)
+        self._opening = self._preparer.submit(build)
 
+    def prepare_opening(self, reader):
+        # Freeze one choice at venue confirmation. Never wait for disk I/O,
+        # and never swap priors during a live game.
+        self.warm_opening()
+        key = self.id
         def load(current, rules):
             if current is not reader or self.id != key:
                 return False
             if rules != WEALTHY:
-                future.cancel()
                 return self.bind(current, rules)
-            if not future.done() and current.phase == "buy":
-                current.audit["openingPending"] = True
-                return False
-            try:
-                ledger, target, elapsed = future.result()
-            except Exception as exc:
-                current.audit["openingError"] = type(exc).__name__
-                return self.bind(current, rules)
-            self.coverage = self.by_venue[rules.name] = ledger
-            current.audit["openingMs"] = elapsed
-            current.position_model = getattr(target, "position_model", None)
-            current.repeat_index=getattr(target,"repeat_index",None)
-            current.hourly_rate = getattr(target, "hourly_rate", None)
-            for name in ("bank", "bias", "opponents", "rates", "room_values"):
-                setattr(current, name, getattr(target, name))
-            current.sync_reach()
+            future = self._opening
+            if future.done():
+                try:
+                    cutoff, ledger, target, elapsed = future.result()
+                except Exception as exc:
+                    current.audit["openingError"] = type(exc).__name__
+                else:
+                    if cutoff <= key[:15]:
+                        self.coverage = ledger
+                        current.audit["openingMs"] = elapsed
+                        current.audit["openingSource"] = "cached"
+                        for name in ("bank", "bias", "opponents", "rates", "room_values",
+                                     "position_model", "repeat_index", "hourly_rate"):
+                            setattr(current, name, getattr(target, name, None))
+                        current.sync_reach()
+                        return
+            from round_log import Coverage
+            current.audit["openingSource"] = "base"
+            base = Journal(self.folder)
+            base.id = key
+            base.by_venue[rules.name] = Coverage(rules)
+            base.bind(current, rules, opening_base=True)
+            self.coverage = base.coverage
         reader.venue_loader = load
 
-    def bind(self,reader,rules,*,size_learning=True):
+    def bind(self,reader,rules,*,size_learning=True,opening_base=False):
         # No history is installed before the room is confirmed. A fresh
         # match binds all ledgers and all calibration caches as one unit.
         self.collect()
@@ -189,12 +208,12 @@ class Journal:
                                            if k[:15] < self.id[:15])[-96:]
             reader.bank.__dict__.pop("empirical_prior", None)
             reader.bank.__dict__.pop("hybrid_rows", None)
-            if rules==WEALTHY and os.environ.get("AUCTION_WEALTHY_PRIOR") != "hybrid":
+            if rules==WEALTHY and not opening_base and os.environ.get("AUCTION_WEALTHY_PRIOR") != "hybrid":
                 from valuation.empirical import Empirical
                 reader.bank.empirical_prior = Empirical.prepare(
                     reader.bank, reader.room_values, c.prices.verified_before(self.id)
                 )
-            if rules==WEALTHY and os.environ.get("AUCTION_WEALTHY_PRIOR") != "E":
+            if rules==WEALTHY and not opening_base and os.environ.get("AUCTION_WEALTHY_PRIOR") != "E":
                 reader.bank.hybrid_rows=tuple(row for k,row in sorted(c.hybrid_rows.items()) if k[:15]<self.id[:15])
             reader.bank.joint_temperature = False
             if rules==WEALTHY and size_learning:
