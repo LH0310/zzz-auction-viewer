@@ -91,6 +91,8 @@ class Reader:
         if mixed:return dict(mixed,q=display['q'])
 
  def __init__(self):
+    from clue_preview import Preview
+    self.clue_preview=Preview()
     self.stream=None
     self.refiner=Refinement()
     self.support=Support()
@@ -139,6 +141,7 @@ class Reader:
     self.room=False;self.started=False;self.done=False;self.lastRound=0;self.phase=None;self.endVotes=0;self.spent=None
 
  def _clear_grid(self):
+    if hasattr(self,"clue_preview"):self.clue_preview.key=None
     self.stable_tiles=[]
     self.box=None
     self.bid_preview=None
@@ -163,6 +166,7 @@ class Reader:
     self.pub=None;self.view=None;self.last_full=None
     self.category_votes=None
     self.rush_key=None;self.rush_result=None;self.button=None
+    self.rush_rescore=[];self.rush_source=None;self.rush_option=None
     self.top_pending=None;self.top_mark=None;self.extrema={}
     self.disclosures=SkillReveals();clear_inferred(self);self.complete=CompleteReveals();self.reveal_grid=None
     self.generic=StableObjects();self.clue=None;self.phase_base=[];self.epoch=None
@@ -825,6 +829,11 @@ class Reader:
         # A bid witness gives no item probabilities for a newly opened menu.
         self.p=self.box=None
         self.refiner.reset()
+    if (self.stream and self.phase in ("buy","lot") and self.audit.get("offers")
+        and not self.issue and not self.reset_vote and not self.endVotes and not self.grid_disputed
+        and not any(self.audit.get(k) for k in ("unstable_grid","deferred_marks","unverified_rare","value_conflict"))):
+        from decision.menu import offer_rows
+        self.clue_preview.update(self,evidence,offer_rows(self.audit["offers"]))
     if self.key!=key:
         self.suspended_grid=None
         self.board_request=None
@@ -1075,10 +1084,18 @@ class Reader:
     option=max([0]+[i['gain'] for i in x.get('cards',[]) if i.get('gain') is not None])
     # Do not count time already spent buying cards or waiting for public clues.
     rate=self.hourly_rate.for_phase(self.phase) if self.hourly_rate and self.rules==WEALTHY else None
-    key=(self.key,tag,self.reach,late,option,rate)
-    if key!=self.rush_key:
-        self.rush_result=compare_rush(self.p,self.bank,r,fee,cost,cash,self.reach,late,card_option=option,rate=rate)
-        self.rush_key=key
+    key=(self.key,tag,self.reach,late,rate)
+    if key!=self.rush_key or self.rush_source is not self.p or option!=self.rush_option:
+        start=perf_counter()
+        if self.rush_key==key and self.rush_source is self.p and self.rush_rescore:
+            self.rush_result=self.rush_rescore[0](option)
+            self.audit['rushRescored']=True
+        else:
+            self.rush_rescore=[]
+            self.rush_result=compare_rush(self.p,self.bank,r,fee,cost,cash,self.reach,late,
+                                          card_option=option,rate=rate,rescore=self.rush_rescore)
+        self.audit['rushMs']=round(1000*(perf_counter()-start))
+        self.rush_key,self.rush_source,self.rush_option=key,self.p,option
     if not self.rush_result:
         x['rushWait']='抢拍 · 样本不足';return
     z=self.rush_result
@@ -1187,6 +1204,20 @@ class Reader:
                               {k for _,_,k in self.book.entries}.union(self.audit.get("complete_reveals", ())),self.tiles,
                               skip_highest=self.skip_highest_card())
         if hint:view.update(hint,mode='read',informationOnly=True)
+    if (self.phase in ("buy","lot") and self.stream and self.venue==WEALTHY.name
+        and self.audit.get("offers") and self.audit.get("spent") is not None
+        and (not self.issue or self.audit.get("mean_pending")) and not self.grid_disputed
+        and not self.endVotes and not self.reset_vote and not self.collection.conflict
+        and not any(self.audit.get(k) for k in ("lot_lock","lot_pending",
+            "unstable_grid","deferred_marks","value_conflict","grid_suspended","skill_transition",
+            "picker_open","unverified_rare","disputed_rare","strongRepeat","second_purchase"))
+        and not any(src==self.phase and rd==self.lastRound for src,rd,_ in self.book.entries)):
+        from clue_preview import hint as preview_hint
+        from decision.menu import offer_rows
+        rows=offer_rows(self.audit["offers"])
+        if (self.phase!="buy" or all(fee==self.rules.buy_price for _,fee,_ in rows)):
+            preview_hint(view,rows,self.phase,self.clue_preview.current(self,rows),
+                 owner_unknown=self.audit.get("lot_owner_unknown"))
     self.price_axis.project(view,preview=not (self.issue or self.grid_disputed or self.audit.get('grid_suspended')))
     return view
  def preview_bid(self,view,now):
@@ -1849,7 +1880,12 @@ class Reader:
     if self.collection.conflict:return out('stop','场次冲突','仅保留日志')
     # A portrait does not prove that the round-four reveal actually fired.
     verify_skill=self.hero==8 and r==4 and phase=='buy' and not self.role_evidence.all_grades
-    menu=cards.observe(im,phase,None if verify_skill else self.hero,self.ocr,mark,self.facts,self.audit)
+    public_ids={k for src,rd,k in self.book.entries if src=="pub" and rd==r} if phase=="lot" else ()
+    menu=cards.observe(im,phase,None if verify_skill else self.hero,self.ocr,mark,self.facts,self.audit,
+                       public_ids=public_ids)
+    if self.audit.get("public_fade"):
+        self.lastkey=None
+        return wait("公示结束，等待竞拍卡片")
     if menu is None:
         self.venue_vote=None
         # The result text sometimes fades before the board stops flashing.

@@ -548,6 +548,13 @@ def draw(scope, slots, ids, at, assigned, weights, rng, rep=12, fixed=False, *, 
     ratio = np.zeros(len(ids))
     if unknown:
         feasible = [(n, s) for n in range(ids.shape[1] + 1) if (s := scope.goal(n)) is not None]
+        # All sibling draws with the same remaining capacity and paid
+        # subtotal share exactly the same count/sum targets in this scope.
+        @lru_cache(4096)
+        def targets(known, spent, slots_left, upper):
+            return tuple((n-known, s-spent) for n,s in feasible
+                         if known <= n <= known+slots_left and spent <= s <= spent+upper)
+
     def bucket(pool):
         if pool not in buckets:
             by_cost = defaultdict(list)
@@ -637,12 +644,7 @@ def draw(scope, slots, ids, at, assigned, weights, rng, rep=12, fixed=False, *, 
             if not possible[i]:
                 continue
             if unknown:
-                goals = tuple(
-                    (n - int(n_known[i]), s - int(paid[i]))
-                    for n, s in feasible
-                    if n_known[i] <= n <= n_known[i] + len(spec)
-                    and paid[i] <= s <= paid[i] + upper
-                )
+                goals = targets(int(n_known[i]), int(paid[i]), len(spec), upper)
             else:
                 amount = scope.goal(
                     int(counts[i])

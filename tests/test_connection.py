@@ -139,19 +139,57 @@ def test_print_window_client():
 
 
 def test_letterbox_region():
+    import numpy as np
     from desktop_core import capture_region
-    assert capture_region((2560,1600),(0,0,2560,1600)) == (0,80,2560,1440)
-    assert capture_region((1920,1200),(0,0,1280,800)) == (0,60,1920,1080)
-    assert capture_region((1296,839),(8,31,1280,800)) == (8,71,1280,720)
-    assert capture_region((1280,800),(8,31,1280,800)) == (0,40,1280,720)
-    assert capture_region((1920,1080),(0,0,1920,1080)) == (0,0,1920,1080)
-    assert capture_region((1296,759),(8,31,1280,720)) == (8,31,1280,720)
+    for frame,client,expected in [
+        ((2560,1600),(0,0,2560,1600),(0,80,2560,1440)),
+        ((1920,1200),(0,0,1280,800),(0,60,1920,1080)),
+        ((1296,839),(8,31,1280,800),(8,71,1280,720)),
+        ((1280,800),(8,31,1280,800),(0,40,1280,720)),
+        ((1920,1080),(0,0,1920,1080),(0,0,1920,1080)),
+        ((1296,759),(8,31,1280,720),(8,31,1280,720)),
+        ((1024,768),(0,0,1024,768),(0,96,1024,576)),
+        ((3000,2000),(0,0,3000,2000),(0,156,3000,1688)),
+        ((3440,1440),(0,0,3440,1440),(440,0,2560,1440)),
+        ((5120,1440),(0,0,5120,1440),(1280,0,2560,1440)),
+        ((2561,1080),(0,0,2561,1080),(320,0,1920,1080)),
+    ]:
+        a=np.zeros((frame[1],frame[0],4),np.uint8)
+        x,y,w,h=expected
+        a[y:y+h,x:x+w]=100
+        assert capture_region(frame,client,a)==(*expected,abs(w/h-client[2]/client[3])>.01)
 
 
 def test_reject_stale_or_unsupported_crop():
     import pytest
+    import numpy as np
     from desktop_core import capture_region
     for frame,client in [((1920,1080),(0,0,1920,1200)), ((1024,768),(0,0,1024,768)),
                          ((480,300),(0,0,480,300)), ((2560,1080),(0,0,2560,1080))]:
         with pytest.raises(ValueError):
-            capture_region(frame,client)
+            capture_region(frame,client,np.full((frame[1],frame[0],4),128,np.uint8))
+    a=np.zeros((800,1280,4),np.uint8)
+    for start in (800,0,80):
+        a.fill(0)
+        a[start:start+720]=150
+        with pytest.raises(ValueError):
+            capture_region((1280,800),(0,0,1280,800),a)
+
+
+def test_grid_alignment():
+    import numpy as np
+    from desktop_core import grid_aligned
+    a=np.zeros((480,852,3),np.uint8)
+    assert not grid_aligned(a)
+    grid=a[105:405,118:478]
+    grid[::30]=100
+    grid[:,::30]=100
+    assert grid_aligned(a)
+    for axis in (0,1):
+        assert not grid_aligned(np.roll(a,9,axis=axis))
+
+    # Solid contents without interior lines still have an aligned frame.
+    grid[:]=100
+    assert grid_aligned(a)
+    assert not grid_aligned(np.roll(a,8,axis=1))
+    assert not grid_aligned(np.random.default_rng(7).integers(256,size=a.shape,dtype=np.uint8))

@@ -220,3 +220,10 @@ runtime/
 
 !/tests/test_*.py
 !/tests/conftest.py
+
+!/app/wealthy_prior.py
+!/trained/wealthy.npz
+!/app/clue_preview.py
+!/benchmarks/clue_perf.py
+!/benchmarks/README.md
+!/benchmarks/kafka.json

@@ -112,7 +112,8 @@ class Analyzer:
                         stream.settlement_observer=lambda ts,small,client,owner=stream: (
                             self.settlement(ts,small,client) if self.feed.current is owner else None)
                     self.rounds.reader.bid_preference=self.prefs.get("bidPreference","return")
-                    x=self.rounds.feed(im,*self.options,original=p[3] if len(p)>3 else None,stamp=stamp)
+                    x=self.rounds.feed(im,*self.options,original=p[3] if len(p)>3 else None,stamp=stamp,
+                                       cropped=len(p)>4 and p[4])
                     reader=self.rounds.reader
                     recognition=0.
                     if self.rounds.active and reader.phase in ("buy","lot") and "ms" in x:
@@ -178,10 +179,7 @@ class Viewer:
                    update=self.pending,screen=[u.GetSystemMetrics(0),u.GetSystemMetrics(1)],
                    geometry=self.feed.geometry,stage=self.rounds.detected if self.feed.packet else None,
                    mode=self.latest.get('mode'),reader_alive=self.worker.thread.is_alive())
-        opening = self.rounds.log._opening
-        value["historyReady"] = bool(opening and opening.done() and not opening.exception())
-        if value["historyReady"]:
-            value["repeatBoxes"] = len(opening.result()[1].repeat_index.boxes)
+        value.update(self.rounds.log.opening_status())
         value["failureFrames"]=self.rounds.archive.status()
         peer=self.worker.stream.peer
         if peer:
@@ -325,7 +323,7 @@ class Viewer:
         if self.feed.ctrl:
             self.feed.poll(self.target,now)
             age=now-(self.feed.packet[0] if self.feed.packet else self.started)
-            if age>6 and not (self.feed.error or '').startswith('请将'):
+            if age>6 and not (self.feed.error or '').startswith(('请将','请等待')):
                 self.feed.failed(self.feed.current.failure or dict(reason='frame_error' if self.feed.error else 'no_frame'))
                 self.worker.change(False);self.feed.stop();self.next_start=now+1
                 self.note='未收到新画面，正在重连'
@@ -345,7 +343,7 @@ class Viewer:
         result=self.worker.result;packet=self.feed.packet
         if not self.worker.thread.is_alive():return status('识别线程已停止','请退出助手再打开')
         if not result or not packet or result[0]!=self.worker.epoch:
-            return status('已连接游戏','等候拍卖画面 · 支持 16∶9 和 16∶10')
+            return status('已连接游戏','等候拍卖画面 · 自动检测上下或左右黑边')
         _,x,original,stamp=result
         age=now-stamp
         view=guard_view(x,original,packet[2],age)

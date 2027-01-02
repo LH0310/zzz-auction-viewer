@@ -484,6 +484,16 @@ def joint_categories(post, live, pos, draw, future, utility, folds, *,signal=Non
         signal = prepared["category_signal"]
     width = int(signal.max()) + 1
     groups = int(future.max()) + 1
+    # The scratch table belongs to a single card, draw and posterior. A
+    # different free reveal or hand changes the signal or index identity.
+    policy = prepared.get("hand_policy")
+    if (policy is not None and post.get("_ceiling_payoffs") and
+            policy[0] is ix and policy[1] is signal and policy[2] is folds and
+            policy[3] == len(utility) and np.array_equal(policy[4], future)):
+        _, _, _, _, _, pick, original, errors = policy
+        col = np.arange(len(w))
+        gain = (utility[pick,col[:,None]] - utility[original,col][:,None]).sum() / repeats
+        return (float(gain) if post.get("_paired") else max(0., float(gain)), *errors)
     parent = folds * groups + future
     bucket = parent[rows] * width + signal[rows, cols]
     size = 4 * groups
@@ -542,8 +552,8 @@ def joint_categories(post, live, pos, draw, future, utility, folds, *,signal=Non
         base, updated = map(np.stack, zip(*pred))
         gain = np.sum(utility * ((updated > 0).mean(2) - (base > 0))) / len(utility)
     error = (v[:, None] - after) ** 2
-    return (
-        float(gain) if post.get("_paired") else max(0.0, float(gain)),
-        round(np.sqrt(w @ ((v - before) ** 2))),
-        round(np.sqrt(w @ error.mean(1))),
-    )
+    errors = round(np.sqrt(w @ ((v - before) ** 2))), round(np.sqrt(w @ error.mean(1)))
+    if post.get("_ceiling_payoffs") and pick.size <= 2_000_000:
+        prepared["hand_policy"] = (ix, signal, folds, len(utility), future.copy(),
+                                   pick.astype(np.min_scalar_type(len(utility))), original, errors)
+    return (float(gain) if post.get("_paired") else max(0., float(gain)), *errors)

@@ -218,6 +218,7 @@ class Coverage:
     """One historical vote per match and round/stage. Dirichlet(2,16,2)."""
     def __init__(self,rules=PUBLIC):
         self.rules=rules
+        self.seed=None
         self.repeat_index=None
         from item_prior import Ledger
         from valuation.order import TailHistory
@@ -235,7 +236,12 @@ class Coverage:
         if not obj or not isinstance(obj,dict):return
         if not current_match(obj):return
         if recorded_venue(obj)!=self.rules.name:return
+        from wealthy_prior import included
+        bundled = included(self.seed, obj['id'])
         self.items.learn(obj)
+        if bundled:
+            # Preserve review, actual local diagnostics and repeated-box lookup.
+            self.items.data.pop(obj['id'], None)
         review=self.items.reviews.get(obj['id'],{})
         if review.get("status")=="accepted":
             from game_rules import WEALTHY, GRADES
@@ -243,7 +249,7 @@ class Coverage:
                 from stock import amount
                 if self.repeat_index is not None:self.repeat_index.learn(obj,review)
                 items=obj["stock"]["items"]
-                self.hybrid_rows[obj["id"]]=tuple(sum(i["q"]==q for i in items) for q in GRADES)+(sum(i["w"]*i["h"] for i in items),amount(obj))
+                if not bundled:self.hybrid_rows[obj["id"]]=tuple(sum(i["q"]==q for i in items) for q in GRADES)+(sum(i["w"]*i["h"] for i in items),amount(obj))
         clean=not review.get("conflicts")
         # Keep actual price transitions. A forecast attached to a disputed
         # board is not a reliable covariate of the opponent response.
@@ -259,7 +265,7 @@ class Coverage:
             from decision.rival_table import learn
             self.rival_history[obj["id"]]=learn(obj)
             self.clue_paths[obj["id"]] = (max(obj.get("rounds") or [0]), past_path(obj))
-        if clean:self.tails.learn(obj)
+        if clean and not bundled:self.tails.learn(obj)
         partial=False
         if obj.get('eligible') and checked(obj.get('receipt')):
             y=obj['receipt']['value']
@@ -272,7 +278,7 @@ class Coverage:
                     and good_pair(v.get('value'),v.get('cost'))):return
             y=v['value'];partial=True
         self.games.add(obj['id'])
-        self.prices.learn(obj['id'],y,partial)
+        if not bundled:self.prices.learn(obj['id'],y,partial)
         if not clean:return
         self.bias.learn(obj['id'],obj['stages'].get('4/bid',{}).get('first'),y,partial)
         for key,entry in obj['stages'].items():
@@ -282,10 +288,13 @@ class Coverage:
             self.scores.append((key,obj['id'],p['n'],(p['cover']-int(outcome=='inside'))**2))
             self.counts[key][outcome]+=1
             if partial:self.partial[key]+=1
-    def train_before(self,folder,game):
+    def train_before(self,folder,game,additional=()):
         from game_rules import WEALTHY
+        ledgers={c.rules.name:c for c in (self,*additional)}
         if self.rules==WEALTHY:
             from repeat_box import load
+            from wealthy_prior import before
+            self.seed=before(game)
             self.repeat_index=load(game)
         for path in sorted((folder/'rounds').glob('*.json')):
             if path.stem>=game or not journal.NAME.fullmatch(path.stem) or path.is_symlink():continue
@@ -293,11 +302,12 @@ class Coverage:
                 obj=json.loads(path.read_text(encoding='utf8'))
                 if obj.get('id')==path.stem:
                     if not current_match(obj):continue
-                    if recorded_venue(obj)!=self.rules.name:continue
-                    if 'bidHistory' not in obj and self.rules==PUBLIC:
+                    ledger=ledgers.get(recorded_venue(obj))
+                    if ledger is None:continue
+                    if 'bidHistory' not in obj and ledger.rules==PUBLIC:
                         try:obj['bidHistory']=market_log.legacy(folder,path.stem)
                         except (OSError,ValueError,TypeError,KeyError):pass
-                    self.add(obj)
+                    ledger.add(obj)
             except (OSError,ValueError,TypeError,KeyError):continue
         if self.rules == WEALTHY:
             from repeat_box import add_local

@@ -62,7 +62,7 @@ class Ledger:
                 if receipt:
                     self.gross.setdefault(g["id"], receipt["value"])
 
-    def before(self, key):
+    def before(self, key, seed=None):
         data = {i: events for i, events in self.games.items() if i[:15] < key[:15]}
         rows = list(observations(data, self.rules))
         if self.rules == WEALTHY:
@@ -78,7 +78,8 @@ class Ledger:
                     market.rush_model = (train(past),len(past))
                     market.rush_mode = mode
             if os.environ.get("AUCTION_BID_EDGE","on") == "on":
-                market.auction_edge = fit(rows, self.gross)
+                from wealthy_prior import edge
+                market.auction_edge = edge(seed, rows, self.gross) if seed is not None else fit(rows, self.gross)
             return market
         if self.rules == NEWCOMER_RULES:
             from .venue_market import NewcomerMarket

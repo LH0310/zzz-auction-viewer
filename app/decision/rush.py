@@ -56,7 +56,7 @@ def condition(values,w,signal,blocks):
             answer[loc]=np.average(values[ix],weights=w[ix])
     return answer
 
-def compare(p,bank,round_no,fee,spent,cash,reach=None,remielle=None,n=TRIALS,card_option=0,*,rate=None):
+def compare(p,bank,round_no,fee,spent,cash,reach=None,remielle=None,n=TRIALS,card_option=0,*,rate=None,rescore=None):
     if p.get("solver") == "empirical":
         p = p.get("openingDraws")
         if p is None:
@@ -95,7 +95,7 @@ def compare(p,bank,round_no,fee,spent,cash,reach=None,remielle=None,n=TRIALS,car
     stop=rng.random((n,2))>np.array([prob[round_no-1],prob[2]])
     if live:
         return market_compare(p,round_no,fee,spent,cash,prob,stop,price,base,later,private,public,card_option,remielle,
-                              rate if rules==WEALTHY else None)
+                              rate if rules==WEALTHY else None,rescore=rescore)
     rival=rng.integers(1,4,size=n)
     order=rng.integers(0,4,size=n)
     reference=rng.choice(MARKET,size=n)[:,None]
@@ -163,7 +163,7 @@ def compare(p,bank,round_no,fee,spent,cash,reach=None,remielle=None,n=TRIALS,car
         label='可考虑抢拍' if take else ('等第三轮再算' if future=='third' else '暂不抢拍'))
 
 
-def market_compare(p,r,fee,spent,cash,prob,interruption,price,base,later,private,public,card_option,remielle,rate=None):
+def market_compare(p,r,fee,spent,cash,prob,interruption,price,base,later,private,public,card_option,remielle,rate=None,*,rescore=None):
     """Score all plans with the same response model as the final auction.
     A future signal, never the simulated truth, selects the bidding policy.
     Use paired scenarios. +/- one fitted logit standard error is a sensitivity
@@ -200,33 +200,40 @@ def market_compare(p,r,fee,spent,cash,prob,interruption,price,base,later,private
                                   price=round(top),fee=round(cost),out=round(float(out),4))
         sims.append(sim)
     means={k:float(net.mean()) for k,net in sims[0].items()}
-    hourly=None
-    if rate is None:
-        future=max((k for k in branches if k!='now'),key=means.get)
-        credit=0.
-    else:
-        # An opponent interrupting at this stage removes all time savings.
-        # Use the very same Monte Carlo paths that determine who pays.
-        reach3=~stop if r==2 else np.ones(n,dtype=bool)
-        reach4=wait
-        delay=rate.delays(r,reach3.astype(float),reach4.astype(float))
-        hourly=choose(means,card_option,{k:float(np.mean(v)) for k,v in delay.items()},
-                      rate.coins_per_second,cash>=rules.start+fee)
-        future=hourly['alternative']
-        credit=rate.coins_per_second*delay[future]
-    paired=[data['now']-data[future]-card_option for data in sims]
-    changes=[round(float(x.mean())) for x in paired]
-    adjusted=paired[0]+credit
-    noise=round(float(adjusted.std()/np.sqrt(min(n,p.get('layouts',p['ess']),p['ess']))))
-    take=hourly["choice"]=="now" if hourly else bool(cash>=rules.start+fee and adjusted.mean()>0)
-    if hourly:
-        adjusted_changes=[round(float((x+credit).mean())) for x in paired]
-        hourly['scoreRange']=[min(adjusted_changes),max(adjusted_changes)]
-    else:
-        adjusted_changes=changes
-    return dict(round=r,fee=fee,futureFee=rules.rush_third if r==2 else None,reach=prob[r-1],
-        nextReach=prob[2],remielle=remielle,plans=scores,draws=n,delta=changes[0],cardOption=card_option,
-        range=[min(changes),max(changes)],noise=noise,close=abs(adjusted_changes[0])<=noise,
-        sensitive=min(adjusted_changes)<0<max(adjusted_changes),take=take,choice='now' if take else future,
-        evidence=p['opponents'].summary(),**({'hourly':hourly} if hourly else {}),
-        label='可考虑抢拍' if take else ('等第三轮再算' if future=='third' else '暂不抢拍'))
+    effective=min(n,p.get('layouts',p['ess']),p['ess'])
+    summary=p['opponents'].summary()
+    # The forgone card affects only the comparison, never a rollout.
+    def score(card_option):
+        hourly=None
+        if rate is None:
+            future=max((k for k in means if k!='now'),key=means.get)
+            credit=0.
+        else:
+            # An opponent interrupting at this stage removes all time savings.
+            # Use the very same Monte Carlo paths that determine who pays.
+            reach3=~stop if r==2 else np.ones(n,dtype=bool)
+            reach4=wait
+            delay=rate.delays(r,reach3.astype(float),reach4.astype(float))
+            hourly=choose(means,card_option,{k:float(np.mean(v)) for k,v in delay.items()},
+                          rate.coins_per_second,cash>=rules.start+fee)
+            future=hourly['alternative']
+            credit=rate.coins_per_second*delay[future]
+        paired=[data['now']-data[future]-card_option for data in sims]
+        changes=[round(float(x.mean())) for x in paired]
+        adjusted=paired[0]+credit
+        noise=round(float(adjusted.std()/np.sqrt(effective)))
+        take=hourly["choice"]=="now" if hourly else bool(cash>=rules.start+fee and adjusted.mean()>0)
+        if hourly:
+            adjusted_changes=[round(float((x+credit).mean())) for x in paired]
+            hourly['scoreRange']=[min(adjusted_changes),max(adjusted_changes)]
+        else:
+            adjusted_changes=changes
+        return dict(round=r,fee=fee,futureFee=rules.rush_third if r==2 else None,reach=prob[r-1],
+            nextReach=prob[2],remielle=remielle,plans=scores,draws=n,delta=changes[0],cardOption=card_option,
+            range=[min(changes),max(changes)],noise=noise,close=abs(adjusted_changes[0])<=noise,
+            sensitive=min(adjusted_changes)<0<max(adjusted_changes),take=take,choice='now' if take else future,
+            evidence=summary,**({'hourly':hourly} if hourly else {}),
+            label='可考虑抢拍' if take else ('等第三轮再算' if future=='third' else '暂不抢拍'))
+    if rescore is not None:
+        rescore.append(score)
+    return score(card_option)

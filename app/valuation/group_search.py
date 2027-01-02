@@ -338,7 +338,7 @@ def propose(layout, tiles, plan, seed, samples, closed=""):
         GRADES[k - 8202]: int(v) for k, v in plan.facts.items() if 8202 <= k <= 8206
     }
     if (
-        not tiles
+        (not tiles and not getattr(layout, "preview_rank", False))
         or len(tiles) > 120
         or any(t.get("region") or t.get("topCell") is not None for t in tiles)
     ):
@@ -349,6 +349,10 @@ def propose(layout, tiles, plan, seed, samples, closed=""):
         or (
             set(plan.facts) - set(plan.prices) - set(range(8201, 8207))
             and not cross_area(plan)
+            # A random highest-grade price can be checked after generating
+            # the complete inventory. Bank.evaluate applies matches / ties.
+            and not (getattr(layout, "preview_rank", False)
+                     and set(plan.facts) - set(plan.prices) - set(range(8201, 8207)) <= {8401, 8402, 8102, 8103, 8104, 8105, 8106})
         )
     ):
         return
@@ -373,7 +377,9 @@ def propose(layout, tiles, plan, seed, samples, closed=""):
     tilt = None
     # A separate pilot only learns where to propose. Its rows never
     # contribute prices, ESS, layout counts or card quotes.
-    if plan.category and any(s.axis == 5 for s in plan.scopes):
+    dense = (getattr(layout, "preview_rank", False) and samples > 672
+             and sum(8500 <= k < 8600 for k in plan.facts) >= 7)
+    if not dense and plan.category and any(s.axis == 5 for s in plan.scopes):
         pilot = numeric(plan, counts, hidden, visible, free, rate, rng, 8192, True)
         if pilot is not None:
             tilt = guide(*pilot)
@@ -383,7 +389,7 @@ def propose(layout, tiles, plan, seed, samples, closed=""):
     else:
         # Preserve the baseline seed when no guide is used.
         rng = np.random.default_rng(seed)
-    result = numeric(plan, counts, hidden, visible, free, rate, rng, n, False)
+    result = numeric(plan, counts, hidden, visible, free, rate, rng, n, False, dense=dense)
     if result is None:
         return
     ids, weight, left = result
@@ -453,7 +459,7 @@ def propose(layout, tiles, plan, seed, samples, closed=""):
     return ids[ix], w / w.sum(), at[ix]
 
 
-def numeric(plan, counts, hidden, visible, free, rate, rng, n, pilot):
+def numeric(plan, counts, hidden, visible, free, rate, rng, n, pilot, *, dense=False):
     ids = np.full((n, len(visible)), EMPTY, np.uint16)
     weight = np.ones(n)
     scopes = sorted(plan.scopes, key=lambda s: {3: 0, 5: 1, 2: 2, 1: 3}[s.axis])
@@ -507,6 +513,19 @@ def numeric(plan, counts, hidden, visible, free, rate, rng, n, pilot):
         ids[:, fixed] = block[:, : len(fixed)]
         ids = np.column_stack((ids, block[:, len(fixed) :]))
         weight = weight[keep] if guided and s.axis == 3 else weight[keep] * mass
+        if dense and index+1 < len(scopes):
+            # Redistribute the remaining budget before the next conditional
+            # draw. Do not resample finished inventories or quote these rows.
+            total = weight.sum()
+            if not np.isfinite(total) or total <= 0:
+                return
+            weight /= total
+            if (weight @ weight) * n > 4:
+                cuts = np.cumsum(weight)
+                cuts[-1] = 1.
+                take = np.searchsorted(cuts, (np.arange(n)+rng.random())/n, side="right")
+                ids = ids[take]
+                weight = np.full(n, 1/n)
     left = hidden & (owner == len(scopes))
     return ids, weight, left
 

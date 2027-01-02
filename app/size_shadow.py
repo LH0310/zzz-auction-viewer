@@ -22,7 +22,7 @@ def reset_size(bank):
         bank.layout = base
 
 
-def learn(bank, items, key):
+def learn(bank, items, key, seed=None):
     from copy import copy
     import numpy as np
     from game_rules import ITEMS, WEALTHY
@@ -33,6 +33,8 @@ def learn(bank, items, key):
         return []
     counter = np.zeros((5, len(SHAPES)))
     keys = []
+    if seed is not None:
+        counter += seed["size"]
     for k, (room, slots, blocked) in sorted(items.data.items()):
         if k[:15] >= key[:15] or room != WEALTHY.name or blocked or not slots:
             continue
@@ -43,7 +45,7 @@ def learn(bank, items, key):
         ids = [s[0] for s in slots]
         np.add.at(counter, (GRADE[ids], SIZE[ids]), 1)
         keys.append(k)
-    if not keys:
+    if not keys and seed is None:
         return []
     f = bank.layout.freq
     rate = f.copy()

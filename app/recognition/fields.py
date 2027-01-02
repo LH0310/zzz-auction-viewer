@@ -1,6 +1,7 @@
 """Numeric HUD readers. Separate the price glyph from the currency emblem."""
 import re,unicodedata
 import numpy as np
+from game_rules import MAX_CARD_READING
 from .clue_amount import split_number as split_number
 
 def price_boxes(im,j):
@@ -14,7 +15,7 @@ def price_boxes(im,j):
     start=edge+2 if edge is not None and 639<=edge<=655 else 648
     return (start,174+y,699,195+y),(max(642,start-2),176+y,697,193+y)
 
-def price_pair(a,b):
+def price_pair(a,b,*,lot=False):
     def small(word):
         text,score=word
         if score<=.54:return None
@@ -34,7 +35,7 @@ def price_pair(a,b):
         m=re.fullmatch(r'([1-9]\d{2,5}|[1-9]\d{0,2},\d{3})[。]?',t)
         if not m:return None
         n=int(m[1].replace(',',''))
-        if n%100 or n>100000:return None
+        if n%100 or n>(MAX_CARD_READING if lot else 100000):return None
         # A comma verifies that an apparent thousands digit belongs to the
         # price. Ungrouped four-digit readings require a grouped second crop.
         return n,',' in t or n<1000

@@ -1,6 +1,6 @@
 """Score the current offers. Never choose a slot from an incomplete menu."""
 
-from game_rules import CARDS, coins, txt, reveal_fields, proven_highest
+from game_rules import WEALTHY, CARDS, coins, txt, reveal_fields, proven_highest
 from presentation import out
 from .information import quote, SPARSE_QUOTE
 
@@ -309,6 +309,29 @@ def partial_prices(view):
     return view
 
 
+def split_leader(cards, best):
+    """Confirm a strong paid lead within one accumulated worker update."""
+    if any(c["samples"] < 4 for c in cards):
+        return False
+    if any(c["samples"] < 8 for c in cards):
+        # With only two or three draws per half, avoid committing to
+        # a near tie even when the two halves happen to agree.
+        if any(c is not best and c["gain"] > .6*best["gain"] for c in cards):
+            return False
+    for half in (0, 1):
+        gains = []
+        for c in cards:
+            values = c["batchCaps"]
+            mid = len(values)//2
+            part = values[mid:] if half else values[:mid]
+            gains.append((sum(part)/len(part) - c["fee"], c["slot"]))
+        lead, slot = max(gains)
+        runner = max((v for v, i in gains if i != slot), default=0)
+        if slot != best["slot"] or lead < max(0, runner) + best["fee"]:
+            return False
+    return True
+
+
 class MenuAdvice:
     """Use current economic evidence. Never lock a slot or count repeated frames."""
     def __init__(self):
@@ -374,7 +397,16 @@ class MenuAdvice:
         close=sorted(c["slot"] for c in cards if enough and c["gain"]>0
                      and c["estimateRange"][1]-c["fee"]>=best["estimateRange"][0]-best["fee"]
                      and c["estimateRange"][0]>c["fee"])
-        tied=certain and len(close)>1
+        # A worker may deliver many batches in one frame. Use two disjoint
+        # halves only when the lower bound covers twice the cost.
+        split = (view["phase"]=="buy" and not final and seconds!=0 and certain
+                 and best["estimateRange"][0] >= 2*best["fee"]
+                 and not view.get("secondPurchase") and best["fee"]==WEALTHY.buy_price
+                 and split_leader(cards, best))
+        tied=certain and len(close)>1 and not (split and all(
+            c is best or best["gain"]-c["gain"] >= max(best["fee"], .25*best["gain"],
+                2*((best.get("standardError") or 0)+(c.get("standardError") or 0)))
+            for c in cards))
         view["clueConsensus"]=dict(n=best["samples"],late=final,clear=(certain and not tied) or passed,
                                    close=close if tied else [],
                                    fallback=seconds is None)
@@ -388,7 +420,18 @@ class MenuAdvice:
             if not prior or prior[0]!=identity or n<prior[1]:
                 self.candidate=identity,n
             exact=all(c["estimateRange"][0]==c["estimateRange"][1] for c in cards)
-            checking=not exact and not best.get("valueStable") and (n<6 or n==self.candidate[1])
+            # Require a large margin even against the runner-up upper
+            # bound and agreement in every independent batch.
+            floor = best["estimateRange"][0] - best["fee"]
+            unanimous = (best["fee"]==WEALTHY.buy_price and not view.get("secondPurchase")
+                         and 3 <= n < 8 and floor >= best["fee"]
+                         and all(c["samples"]==n and (c is best or
+                                 floor >= c["estimateRange"][1]-c["fee"]+best["fee"])
+                                 for c in cards)
+                         and all(best["batchCaps"][j]-best["fee"] >= best["fee"]+
+                                 max([0]+[c["batchCaps"][j]-c["fee"] for c in cards if c is not best])
+                                 for j in range(n)))
+            checking=not (split or unanimous or exact or best.get("valueStable")) and (n<6 or n==self.candidate[1])
             if checking:
                 view["clueConsensus"].update(clear=False,confirming=True)
         else:

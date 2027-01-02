@@ -46,9 +46,24 @@ def payoff(post, stage):
     # Win by outbidding the rival by one legal tick. Otherwise keep the
     # pass rebate. Subtract the same all-pass payoff from every action.
     result = np.zeros((len(prices), len(v)))
+    # The grid and the gross values are identical for every rival tick.
+    # Locate each interval once, preserving np.interp endpoint clamping.
+    if len(grid) > 1 and len(v) >= 256:
+        gross = np.clip(v, grid[0], grid[-1])
+        left = np.searchsorted(grid, gross, side="right") - 1
+        offset = gross - grid[left]
+        spacing = np.diff(grid)
+    else:
+        left = None
     for i, top in enumerate(rival):
         rebate = np.maximum(0, top + WEALTHY.entry - v) // 4
-        prob = np.interp(v, grid, law[i])
+        if left is None:
+            prob = np.interp(v, grid, law[i])
+        else:
+            slope = np.empty(len(grid))
+            slope[:-1] = np.diff(law[i]) / spacing
+            slope[-1] = 0.
+            prob = law[i, left] + slope[left] * offset
         result[i+2] = result[i+1] + w * prob * (v - prices[i+2] - rebate)
     cache[stage] = result
     return result
@@ -319,13 +334,19 @@ def single_path(catalogue, post, k, start, reach, target):
                 info.update(stats)
         else:
             col = np.arange(len(w))
-            parent = group*(coarse.max()+1) + coarse
-            smooth = fit(post, folds, parent, base, 2.)
-            fine = groups(group*(exact.max()+1) + exact)
-            updated = fit(post, folds, fine, smooth, 2.)
             rows = len(utility)
-            delta = (utility[cap_row(updated, rows), col] -
-                     utility[cap_row(base, rows), col]).sum()
+            # No intervening signal means both policy fits are unchanged.
+            # Reprice the same actions with each ending's own payoff.
+            actions = prepared.get(rows) if not used else None
+            if actions is None:
+                parent = group*(coarse.max()+1) + coarse
+                smooth = fit(post, folds, parent, base, 2.)
+                fine = groups(group*(exact.max()+1) + exact)
+                updated = fit(post, folds, fine, smooth, 2.)
+                actions = cap_row(updated, rows), cap_row(base, rows)
+                if not used:
+                    prepared[rows] = actions
+            delta = (utility[actions[0], col] - utility[actions[1], col]).sum()
             if not info:
                 info.update(before=round(np.sqrt(w @ ((v-base)**2))),
                             after=round(np.sqrt(w @ ((v-updated)**2))))

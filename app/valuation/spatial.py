@@ -34,6 +34,18 @@ def positions(free,w,h):
     # A bit survives iff every cell of its oriented rectangle is free.
     # Keep rows that can be covered even when a rectangle cannot START
     # there. Applying starts() before shifting clipped the bottom h-1 rows.
+    if w <= 4 and h <= 4:
+        line = free
+        if w >= 2:
+            line &= free >> 1
+        if w >= 3:
+            line &= (line if w == 4 else free) >> 2
+        m = line
+        if h >= 2:
+            m &= line >> W
+        if h >= 3:
+            m &= (m if h == 4 else line) >> (2*W)
+        return m & starts(w,h)
     line=free
     for i in range(1,w):line&=free>>i
     m=line&starts(w,h)
@@ -42,15 +54,20 @@ def positions(free,w,h):
 @lru_cache(2048)
 def covers(x,y,w,h):
     return sum(1<<(j*W+i)for i in range(max(0,x-w+1),min(W-w,x)+1)for j in range(max(0,y-h+1),min(H-h,y)+1))
+_BYTE_POS = tuple(tuple(i for i in range(8) if b & (1<<i)) for b in range(256))
+
+
 def choose_bit(bits,rng):
     # Select a uniformly distributed set bit by splitting the bitset.
     rank=rng.randrange(bits.bit_count())
     low=0
-    for n in (64,32,16,8,4,2,1):
-        left=(bits&((1<<n)-1)).bit_count()
-        if left<=rank:bits>>=n;low+=n;rank-=left
-        else:bits&=(1<<n)-1
-    return low
+    for n, mask in ((64, 0xffffffffffffffff), (32, 0xffffffff), (16, 0xffff), (8, 255)):
+        left=(bits & mask).bit_count()
+        if left<=rank:
+            bits>>=n
+            low+=n
+            rank-=left
+    return low + _BYTE_POS[bits & 255][rank]
 
 
 @lru_cache(128)

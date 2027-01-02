@@ -473,6 +473,16 @@ class HUD(Paint):
                 self.txt(18+98*i,82,room,13,ASH,'bold',94)
                 self.txt(18+98*i,106,label,18,WHITE,'bold',94)
             return
+        if x.get('earlyClue'):
+            early=x['earlyClue']
+            for i,value in enumerate(early['caps']):
+                center=59+i*99
+                tone=YELLOW if early['slot']==i+1 else WHITE
+                self.txt(center,52,str(i+1)+' 号暂估',12,ASH,'bold',91,'c')
+                self.txt(center,76,cash(value),19,tone,'bold',92,'c')
+            note=' · 已领拍勿加' if phase=='lot' else ' · 复核中'
+            self.txt(17,108,early['label']+note,13,YELLOW,'bold',305)
+            return
         if x.get('quickQuote'):
             for i,value in enumerate(x['quickQuote']['caps']):
                 center=59+i*99

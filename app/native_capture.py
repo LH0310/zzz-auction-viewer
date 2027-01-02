@@ -174,7 +174,7 @@ class WindowFeed:
 
     def publish(self,a,box,now,serial,size):
         self.geometry=dict(frame=size,client=box[2])
-        try:x,y,wid,ht=capture_region(size,box[2])
+        try:x,y,wid,ht,cropped=capture_region(size,box[2],a)
         except ValueError as error:
             self.error=str(error);self.packet=None;return
         self.geometry['crop']=(x,y,wid,ht)
@@ -190,7 +190,7 @@ class WindowFeed:
                     original=self.settlement_observer(now, im, a[y:y+ht,x:x+wid])
                 except Exception as error:
                     self.geometry["settlementError"]=type(error).__name__
-            self.error=None;self.packet=(now,im,guards(im),original);self.event.set()
+            self.error=None;self.packet=(now,im,guards(im),original,cropped);self.event.set()
 
 
 # Only the Tk overlay created on this thread is configured. Keep the

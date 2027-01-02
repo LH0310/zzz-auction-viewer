@@ -175,17 +175,35 @@ class Bank:
                 x = self.selected(14 if a == 6 else 15)["area" if op == 3 else "price"]
                 self.facts[k] = x
                 return x
-            sel = {1: self.v > 0, 2: self.q == b, 3: self.c == b, 5: self.a == b}[a]
-            v = (self.v * sel).sum(1)
-            z = sel.sum(1)
-            x = {
-                1: z,
-                2: v,
-                3: (self.a * sel).sum(1),
-                5: v / np.maximum(z, 1),
-                6: self.q.max(1),
-                7: self.total / self.area,
-            }[op]
+            # Use the existing board summaries without expanding GPU-backed
+            # item matrices for a count or area-only clue.
+            if op == 6:
+                x = self.q.max(1)
+            elif op == 7:
+                x = self.total / self.area
+            elif a == 2 and op in (1, 3):
+                x = (self.n if op == 1 else self.qa)[b-1]
+            elif a == 1 and op == 1:
+                x = self.n.sum(0)
+            else:
+                if a == 1:
+                    sel = self.v > 0
+                elif a == 2:
+                    sel = self.q == b
+                elif a == 3:
+                    sel = self.c == b
+                elif a == 5:
+                    sel = self.a == b
+                else:
+                    raise KeyError(a)
+                if op == 1:
+                    x = sel.sum(1)
+                elif op == 3:
+                    x = (self.a * sel).sum(1)
+                else:
+                    x = (self.v * sel).sum(1)
+                    if op == 5:
+                        x = x / np.maximum(sel.sum(1), 1)
         elif f == 1:
             x = self.n.T @ np.array([1, 2, 20, 500, 2000]) if op == 2 else self.area
         elif f == 3:

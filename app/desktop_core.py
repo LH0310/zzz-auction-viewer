@@ -41,13 +41,11 @@ def position(client,work,expanded=False):
         y=t+max(3,round(h*100/480-132*scale)//2)
     return max(wl,min(x,wr-W)),max(wt,min(y,wb-H)),W,H,scale
 
-def capture_region(frame,client):
-    """Resolve the captured client before removing 16:10 letterboxing."""
+def client_region(frame,client):
+    """Resolve window borders and DPI before checking for black bars."""
     fw,fh=frame
     x,y,w,h=client
     if min(fw,fh,w,h)<300:raise ValueError('窗口尺寸过小')
-    letterbox=abs(w/h-16/10)<=.02
-    if not letterbox and abs(w/h-16/9)>.085:raise ValueError('请将游戏设为 16∶9 或 16∶10')
     # Some systems deliver the client alone. A uniform scale mismatch must
     # use the whole surface, even when the reported logical client is smaller.
     if (fw,fh)==(w,h) or (x==y==0 and abs(fw*h-fh*w)<=2*(w+h)):
@@ -58,17 +56,64 @@ def capture_region(frame,client):
         if not (0<=x<=64 and 0<=y<=180 and -2<=dx<=64 and -2<=dy<=64):
             raise ValueError('画面与窗口尺寸不符，正在重新对齐')
         w,h=min(w,fw-x),min(h,fh-y)
-    if letterbox:
-        height=round(w*9/16)
-        if not 300<=height<=h:raise ValueError('窗口尺寸过小')
-        y+=(h-height)//2
-        h=height
     return x,y,w,h
+
+
+def capture_region(frame,client,pixels):
+    """Only crop a centered 16:9 viewport when both expected bars are dark."""
+    x,y,w,h=client_region(frame,client)
+    if y+h>pixels.shape[0] or x+w>pixels.shape[1]:
+        raise ValueError('捕获尺寸变化，正在重新对齐')
+    if abs(w-h*16/9)<=4:
+        return x,y,w,h,False
+    wide=w*9>h*16
+    extent=round(h*16/9) if wide else round(w*9/16)
+    length=w if wide else h
+    pad=(length-extent)//2
+    if min(w,h,extent)<300 or pad<1:
+        raise ValueError('窗口尺寸过小')
+    view=pixels[y:y+h,x:x+w,:3]
+    if wide:
+        view=view.swapaxes(0,1)
+    # Bound work even on ultrawide monitors. Ignore one rasterization pixel
+    # at the inner seam and allow sparse cursor/overlay pixels in each bar.
+    stride=max(1,view.shape[1]//128)
+    for bar in (view[:pad],view[pad+extent:][::-1]):
+        sample=bar[:max(1,len(bar)-1):max(1,len(bar)//24),::stride]
+        if np.count_nonzero(sample.max(axis=2)>20)>.02*sample.shape[0]*sample.shape[1]:
+            raise ValueError('请将游戏设为 16∶9 · 未检测到对称黑边')
+    content=view[pad:pad+extent:max(1,extent//32),::stride]
+    if np.max(content)<35:
+        raise ValueError('请等待拍卖画面 · 画面过暗')
+    return (x+pad,y,extent,h,True) if wide else (x,y+pad,w,extent,True)
+
+
+def grid_aligned(im):
+    """Check 30-pixel cell boundaries in both directions on the normalized board."""
+    grid=im[105:405,118:478,1].astype(np.int16)
+    for axis in (grid,grid.T):
+        edges=np.abs(np.diff(axis,axis=1)).mean(axis=0)
+        # Fold interior boundaries, excluding the outer frame.
+        profile=edges[14:-15].reshape(-1,30).mean(axis=0)
+        peak=profile[12:19].max()
+        if peak<2 or peak<1.45*np.median(profile) or peak<.8*profile.max():
+            break
+    else:
+        return True
+    # Items and reveal animations can obscure interior lines. Require the
+    # top and both side rails at their own expected positions instead.
+    def rail(strip):
+        strength=np.abs(np.diff(strip.astype(np.int16),axis=1)).mean(axis=(0,2))
+        return (abs(int(strength.argmax())-11)<=3
+                and strength.max()>=max(4,1.25*np.median(strength)))
+    return (rail(im[108:402,106:130]) and rail(im[108:402,466:490])
+            and rail(im[93:117,120:476].swapaxes(0,1)))
 
 def guards(image):
     return tuple(image[y:b,x:r].copy()for x,y,r,b in ((666,74,744,91),(689,12,752,32),(286,437,355,463),(401,441,466,461),(464,15,521,37),
         (320,14,385,40),(640,173,700,196),(640,269,700,292),(640,365,700,388),
-        (742,139,805,197),(742,235,805,293),(742,331,805,389),(412,19,436,39),(686,121,758,138)))
+        (742,139,805,197),(742,235,805,293),(742,331,805,389),(412,19,436,39),(686,121,758,138),
+        (598,108,810,146),(598,204,810,242),(598,300,810,338)))
 def reading(data,title,reason,*,limits=False):
     """Retain independent evidence while withdrawing every executable action."""
     fields=("match","round","phase","hero","receipts","facts","entryFee","venue","journal",
@@ -108,7 +153,7 @@ def guard_view(data,original,latest,age):
     if data.get('rush') and data['rush'].get('take') and (age>.6 or any(changed(j) for j in (0,1,2,3,4))):
         return status('重新核对抢拍','阶段或费用变化，暂不抢拍')
     if (data.get('cards') or data.get('quickQuote')) and data.get('phase') in ('buy','lot'):
-        if age>.65 or any(changed(j) for j in (0,4,5)):
+        if any(changed(j) for j in (0,4,5)):
             return reading(data,'核对当前阶段','轮次或投入待确认，暂不操作')
         for j in (9,10,11):
             def received(image):
@@ -116,6 +161,13 @@ def guard_view(data,original,latest,age):
                 return np.count_nonzero((g>r+40)&(g>92)&(g>b+26))>330
             if received(original)!=received(latest):
                 return reading(data,'核对已选线索','选择状态已变化，暂停购买')
+        if age>.65:
+            # The menu still matches, but never reuse a stale price or action.
+            view=reading(data,'正在更新线索收益','上次估算 · 暂不操作')
+            caps=[c.get('budget') for c in data.get('cards',[])] or (data.get('quickQuote') or {}).get('caps',[])
+            if len(caps)==3 and min(len(original),len(latest))>=17 and not data.get('lotPending') and not any(changed(j) for j in (14,15,16)):
+                view['quickQuote']=dict(caps=list(caps),sparse=[],batches=0)
+            return view
         if any(changed(j) for j in (6,7,8)):
             if data.get('quickQuote') and data['phase']=='lot':return data
             if data['phase']=='lot':
@@ -141,7 +193,7 @@ class Rounds:
                 else:self.log.finish(reason)
                 self.active=False
             self.reader.reset();self.zero=False;self.last_done=None;self.candidate=None;self.after=False
-    def feed(self,im,role='auto',reach='auto',*,original=None,stamp=None):
+    def feed(self,im,role='auto',reach='auto',*,original=None,stamp=None,cropped=False):
         now=time.monotonic()
         if self.defer and not self.active and self.log.pending:
             self.log.collect()
@@ -152,6 +204,9 @@ class Rounds:
         self.reader.diagnostic_stage="phase"
         phase=self.reader.stage(im);self.detected=phase
         if self.active and now-self.last_seen>60:self.close('idle')
+        if cropped and phase in ('buy','pub','lot','bid') and not grid_aligned(im):
+            self.candidate=None
+            return status('格盘未对齐','暂停建议 · 请检查黑边或切回 16∶9')
         if not self.active:
             # Never create a journal for the launcher, loading screens or the lobby.
             if phase not in ('buy','pub','lot','bid') or (phase=='bid' and self.after and now-self.last_seen<8):

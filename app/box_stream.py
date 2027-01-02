@@ -147,6 +147,16 @@ def first_budget(evidence, room, seed):
     return base
 
 
+def opening_jobs(menu, room, capacity):
+    """Front-load complete comparisons without increasing pool depth."""
+    if room == WEALTHY.name and menu[-1] == "buy" and capacity >= 6:
+        # Reserve at least two slots for valuation-only work. Resume the
+        # normal 1:1 schedule after this initial wave.
+        full = min(6, capacity - 2)
+        return (menu,) * full + (None,) * 2
+    return (menu,) * 3 + (None,) * 3
+
+
 def menu_pair(menu, priority, split):
     """Two independent full-size solves. Keep one draw per card plus a
     supplemental draw for the uncertain decision. No duplicated posteriors.
@@ -1112,10 +1122,8 @@ class Stream:
             if sig and menu and capacity > 1:
                 if (not pair and not pair_count and capacity>=4
                         and menu[-1] in ("buy", "lot") and len(menu[1])>1):
-                    # Start independent full comparisons on the first free
-                    # workers. Keep the same three price-only jobs per six.
-                    pair.extend((menu,menu,menu,None,None,None))
-                    pair_count=3
+                    pair.extend(opening_jobs(menu, bank.room, capacity))
+                    pair_count=len(pair)//2
                 if not pair:
                     # Measure the current evidence only. Keep alternating
                     # price-only slots so menu draws cannot block the HUD.

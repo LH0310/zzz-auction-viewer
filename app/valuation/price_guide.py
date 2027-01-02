@@ -168,18 +168,28 @@ class Particles:
         # The terminal probability is a scalar. Keep it independently
         # of the much larger tables of outgoing moves. Exhausting the
         # latter used to turn every 12-cell lookahead into a new DFS.
+        @lru_cache(120)
+        def moves(pos):
+            # Shape labels depend on the fixed marks, not the remaining space.
+            result = []
+            for s, bits in ORIGINS[pos]:
+                if bits & ~free:
+                    continue
+                code = label(s, bits)
+                if code is not None and mix[code]:
+                    unit = 1.0 / mix[code] if s in pivot and not deferred else 1.0
+                    result.append((s, bits, transitions[code], unit))
+            return result
+
         @lru_cache(65536)
         def suffix(m):
             if not m:
                 return 1.0
             pos = (m & -m).bit_length() - 1
             z = 0.0
-            for s, bits in ORIGINS[pos]:
-                if bits & ~m:
-                    continue
-                code = label(s, bits)
-                if code is not None and mix[code]:
-                    z += transitions[code] * suffix(m ^ bits)
+            for _, bits, transition, _ in moves(pos):
+                if bits & m == bits:
+                    z += transition * suffix(m ^ bits)
             return z
 
         cache = {}
@@ -191,19 +201,15 @@ class Particles:
             pos = (m & -m).bit_length() - 1
             parts = []
             z = 0.0
-            for s, bits in ORIGINS[pos]:
-                if bits & ~m:
-                    continue
-                code = label(s, bits)
-                if code is None or not mix[code]:
+            for s, bits, transition, unit in moves(pos):
+                if bits & m != bits:
                     continue
                 child = m ^ bits
                 look = suffix(child) if child.bit_count() <= 12 else 1.0
                 if not look:
                     continue
-                q = transitions[code] * look
+                q = transition * look
                 z += q
-                unit = 1.0 / mix[code] if s in pivot and not deferred else 1.0
                 parts.append((z, child, s, pos, unit / look))
             if len(cache) < 16384:
                 cache[m] = (z, parts)

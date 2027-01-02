@@ -240,12 +240,20 @@ def retry_private_title(im, slot, read):
     return votes[0] if votes[0]==votes[1] else None
 
 
-def observe(im, phase, hero, read, mark, facts, audit):
+def observe(im, phase, hero, read, mark, facts, audit, *, public_ids=()):
     count = 1 if phase == "pub" else 3
     topboxes = [(598, 109 + 96 * j, 809, 130 + 96 * j) for j in range(count)]
     tops = read(im, topboxes)
     given_flags = [bool(mark(im, i)) for i in range(count)]
     if not any(given_flags) and not any(score > 0.48 and len(norm(text)) >= 3 for text, score in tops):
+        return None
+    # During the public-to-lot animation only the old public title is
+    # visible. Do not OCR six absent buttons or treat it as a new receipt.
+    if (phase == "lot" and public_ids and tops[0][1] >= .8
+            and match(norm(tops[0][0])) in public_ids
+            and not any(given_flags[1:])
+            and all(len(norm(t)) < 3 for t, _ in tops[1:])):
+        audit["public_fade"] = True
         return None
     double = [i for i, (t, q) in enumerate(tops) if len(norm(t)) >= 13 and "。" not in t]
     more = read(im, [(598, 127 + 96 * i, 809, 146 + 96 * i) for i in double])
@@ -275,7 +283,7 @@ def observe(im, phase, hero, read, mark, facts, audit):
             if k == 15007:
                 audit["wrapped_largest_slot"] = i + 1
         given = given_flags[i]
-        cost = price_pair(*pr) if i in prices else None
+        cost = price_pair(*pr, lot=phase=="lot") if i in prices else None
         if i in prices and not cost:
             # Retry just this field. Never overrule contradictory numbers
             # with a majority of overlapping crops.
@@ -286,7 +294,7 @@ def observe(im, phase, hero, read, mark, facts, audit):
                 other = read(im, [(left + 1, 175 + y, 695, 194 + y)])[0]
                 amounts.append(money(other))
                 if len({n for n in amounts if n}) == 1:
-                    cost = price_pair(pr[0], other) or price_pair(pr[1], other)
+                    cost = price_pair(pr[0], other, lot=phase=="lot") or price_pair(pr[1], other, lot=phase=="lot")
             audit.setdefault("price_recheck", []).append(
                 dict(
                     slot=i + 1,
@@ -329,12 +337,14 @@ def observe(im, phase, hero, read, mark, facts, audit):
             card["amountStatus"] = "read" if card["amount"] is not None else "pending"
         offers.append(card)
 
-    if check_buy and sum(not c["id"] for c in offers)==1:
+    retry_lot = (phase == "lot" and not any(given_flags)
+                 and all(c["price"] for c in offers))
+    if (check_buy or retry_lot) and sum(not c["id"] for c in offers)==1:
         missing=next(i for i,c in enumerate(offers) if not c["id"])
         card_id=retry_private_title(im,missing,read)
         if card_id and all(c["id"]!=card_id for c in offers):
             offers[missing]["id"]=card_id
-            audit["private_title_retry"]=missing+1
+            audit["lot_title_retry" if retry_lot else "private_title_retry"]=missing+1
     title = skill(skill_word[0]) if skill_word[1] >= 0.6 else None
     # The tiny zero next to the coin reads as punctuation. Require the
     # independent 免费 button in each available slot, never a missing price.

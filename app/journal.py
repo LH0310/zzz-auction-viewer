@@ -7,7 +7,7 @@ from log_storage import compress_closed, open_log, locate
 from profile_mode import PROFILE
 from settlement import FinalValue,outcome
 import grid_archive
-from game_rules import PUBLIC, WEALTHY, recorded_venue
+from game_rules import PUBLIC, WEALTHY, VENUES, recorded_venue
 from viewer_version import JOURNAL_VERSION, identity
 
 ROOT=PROFILE/"logs"
@@ -126,16 +126,41 @@ class Journal:
 
         def build():
             start = time.perf_counter()
+            if not history.by_venue:
+                from round_log import Coverage
+                ledgers = {name: Coverage(rules) for name, rules in VENUES.items()}
+                # The wealthy ledger also initializes the historical box index.
+                others = tuple(c for name, c in ledgers.items() if name != WEALTHY.name)
+                ledgers[WEALTHY.name].train_before(history.folder, cutoff, others)
+                history.by_venue = ledgers
             if settlement is not None:
                 sample = settlement.result().get("sample")
-                if sample and recorded_venue(sample) == WEALTHY.name and history.coverage:
-                    history.coverage.add(sample)
+                ledger = history.by_venue.get(recorded_venue(sample)) if sample else None
+                if ledger is not None:
+                    ledger.add(sample)
             history.id = cutoff
-            target = SimpleNamespace(bank=Bank(room=WEALTHY.name))
-            history.bind(target, WEALTHY)
-            return cutoff, history.coverage, target, round(1000*(time.perf_counter()-start))
+            prepared = {}
+            for rules in VENUES.values():
+                target = SimpleNamespace(bank=Bank(room=rules.name))
+                history.bind(target, rules)
+                prepared[rules.name] = history.coverage, target
+            return cutoff, prepared, round(1000*(time.perf_counter()-start))
 
         self._opening = self._preparer.submit(build)
+
+    def opening_status(self):
+        job = self._opening
+        if not job or not job.done() or job.cancelled() or job.exception():
+            return {"historyReady": False}
+        _, prepared, _ = job.result()
+        ledger, target = prepared[WEALTHY.name]
+        index = ledger.repeat_index
+        edge = getattr(target.opponents, "auction_edge", None)
+        model = dict(through=str(ledger.seed["end"]),
+                     pressure=target.bank.pressure["n"], items=target.bank.prior_sample[0],
+                     bids=edge[1] if edge else 0) if ledger.seed is not None else None
+        return {"historyReady": True, "repeatBoxes": len(index.boxes) if index else 0,
+                "openingRooms": list(prepared), "wealthyPrior": model}
 
     def prepare_opening(self, reader):
         # Freeze one choice at venue confirmation. Never wait for disk I/O,
@@ -145,12 +170,11 @@ class Journal:
         def load(current, rules):
             if current is not reader or self.id != key:
                 return False
-            if rules != WEALTHY:
-                return self.bind(current, rules)
             future = self._opening
             if future.done():
                 try:
-                    cutoff, ledger, target, elapsed = future.result()
+                    cutoff, prepared, elapsed = future.result()
+                    ledger, target = prepared[rules.name]
                 except Exception as exc:
                     current.audit["openingError"] = type(exc).__name__
                 else:
@@ -168,6 +192,9 @@ class Journal:
             base = Journal(self.folder)
             base.id = key
             base.by_venue[rules.name] = Coverage(rules)
+            if rules == WEALTHY:
+                from wealthy_prior import before
+                base.by_venue[rules.name].seed = before(key)
             base.bind(current, rules, opening_base=True)
             self.coverage = base.coverage
         reader.venue_loader = load
@@ -190,7 +217,8 @@ class Journal:
         reader.hourly_rate=load_rate(self.folder,self.id) if rules==WEALTHY else None
         reader.position_model=None
         reader.bias=c.bias.predictive(self.id)
-        reader.opponents=c.market.before(self.id)
+        seed = c.seed if rules == WEALTHY else None
+        reader.opponents=c.market.before(self.id, seed) if seed is not None else c.market.before(self.id)
         reader.rates=c.transitions.before(self.id,rules.name)
         reader.room_values=c.prices.before(self.id)
         if hasattr(getattr(reader,'bank',None),'set_proxies'):
@@ -208,19 +236,28 @@ class Journal:
                                            if k[:15] < self.id[:15])[-96:]
             reader.bank.__dict__.pop("empirical_prior", None)
             reader.bank.__dict__.pop("hybrid_rows", None)
-            if rules==WEALTHY and not opening_base and os.environ.get("AUCTION_WEALTHY_PRIOR") != "hybrid":
+            if seed is not None:
+                from wealthy_prior import apply
+                apply(seed,reader)
+            if rules==WEALTHY and (not opening_base or seed is not None) and os.environ.get("AUCTION_WEALTHY_PRIOR") != "hybrid":
                 from valuation.empirical import Empirical
-                reader.bank.empirical_prior = Empirical.prepare(
-                    reader.bank, reader.room_values, c.prices.verified_before(self.id)
-                )
-            if rules==WEALTHY and not opening_base and os.environ.get("AUCTION_WEALTHY_PRIOR") != "E":
+                verified = c.prices.verified_before(self.id)
+                if seed is not None and not c.prices.rows and not c.items.data:
+                    reader.bank.empirical_prior = Empirical(seed["empirical"],seed["scale"])
+                else:
+                    if seed is not None:
+                        verified = (*seed["verified"], *verified)
+                    reader.bank.empirical_prior = Empirical.prepare(reader.bank, reader.room_values, verified)
+            if rules==WEALTHY and (not opening_base or seed is not None) and os.environ.get("AUCTION_WEALTHY_PRIOR") != "E":
                 reader.bank.hybrid_rows=tuple(row for k,row in sorted(c.hybrid_rows.items()) if k[:15]<self.id[:15])
+                if seed is not None:
+                    reader.bank.hybrid_rows = seed["hybrid"] + reader.bank.hybrid_rows
             reader.bank.joint_temperature = False
             if rules==WEALTHY and size_learning:
                 from size_shadow import learn
-                keys = learn(reader.bank,c.items,self.id)
+                keys = learn(reader.bank,c.items,self.id,seed)
                 reader.bank.joint_temperature = bool(
-                    keys and self.id[:15] > "20261219-000000"
+                    (keys or seed is not None) and self.id[:15] > "20261219-000000"
                     and hasattr(reader.bank, "empirical_prior")
                     and hasattr(reader.bank, "hybrid_rows")
                 )
