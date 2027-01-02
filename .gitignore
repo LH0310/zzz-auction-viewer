@@ -119,6 +119,7 @@
 !/app/valuation/layout_prior.py
 !/app/valuation/mean_lattice.py
 !/app/valuation/neutral.py
+!/app/valuation/offer_presence.py
 !/app/valuation/order.py
 !/app/valuation/ordered.py
 !/app/valuation/particle_layout.py

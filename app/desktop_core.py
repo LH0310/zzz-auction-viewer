@@ -42,21 +42,28 @@ def position(client,work,expanded=False):
     return max(wl,min(x,wr-W)),max(wt,min(y,wb-H)),W,H,scale
 
 def capture_region(frame,client):
-    """Full-frame for borderless captures. Never silently crop a DPI-scaled corner."""
+    """Resolve the captured client before removing 16:10 letterboxing."""
     fw,fh=frame
     x,y,w,h=client
     if min(fw,fh,w,h)<300:raise ValueError('窗口尺寸过小')
-    if abs(w/h-16/9)>.085:raise ValueError('请将游戏设为 16∶9')
+    letterbox=abs(w/h-16/10)<=.02
+    if not letterbox and abs(w/h-16/9)>.085:raise ValueError('请将游戏设为 16∶9 或 16∶10')
     # Some systems deliver the client alone. A uniform scale mismatch must
     # use the whole surface, even when the reported logical client is smaller.
     if (fw,fh)==(w,h) or (x==y==0 and abs(fw*h-fh*w)<=2*(w+h)):
-        return 0,0,fw,fh
-    # Only permit ordinary title-bar and thin border offsets. A mismatched
-    # capture at a resize boundary must never become actionable.
-    dx,dy=fw-x-w,fh-y-h
-    if not (0<=x<=64 and 0<=y<=180 and -2<=dx<=64 and -2<=dy<=64):
-        raise ValueError('画面与窗口尺寸不符，正在重新对齐')
-    return x,y,min(w,fw-x),min(h,fh-y)
+        x,y,w,h=0,0,fw,fh
+    else:
+        # Reject stale frames during resize before calculating any crop.
+        dx,dy=fw-x-w,fh-y-h
+        if not (0<=x<=64 and 0<=y<=180 and -2<=dx<=64 and -2<=dy<=64):
+            raise ValueError('画面与窗口尺寸不符，正在重新对齐')
+        w,h=min(w,fw-x),min(h,fh-y)
+    if letterbox:
+        height=round(w*9/16)
+        if not 300<=height<=h:raise ValueError('窗口尺寸过小')
+        y+=(h-height)//2
+        h=height
+    return x,y,w,h
 
 def guards(image):
     return tuple(image[y:b,x:r].copy()for x,y,r,b in ((666,74,744,91),(689,12,752,32),(286,437,355,463),(401,441,466,461),(464,15,521,37),

@@ -136,3 +136,22 @@ def test_print_window_client():
         for job in session.jobs:
             job.join(2)
             assert not job.is_alive()
+
+
+def test_letterbox_region():
+    from desktop_core import capture_region
+    assert capture_region((2560,1600),(0,0,2560,1600)) == (0,80,2560,1440)
+    assert capture_region((1920,1200),(0,0,1280,800)) == (0,60,1920,1080)
+    assert capture_region((1296,839),(8,31,1280,800)) == (8,71,1280,720)
+    assert capture_region((1280,800),(8,31,1280,800)) == (0,40,1280,720)
+    assert capture_region((1920,1080),(0,0,1920,1080)) == (0,0,1920,1080)
+    assert capture_region((1296,759),(8,31,1280,720)) == (8,31,1280,720)
+
+
+def test_reject_stale_or_unsupported_crop():
+    import pytest
+    from desktop_core import capture_region
+    for frame,client in [((1920,1080),(0,0,1920,1200)), ((1024,768),(0,0,1024,768)),
+                         ((480,300),(0,0,480,300)), ((2560,1080),(0,0,2560,1080))]:
+        with pytest.raises(ValueError):
+            capture_region(frame,client)

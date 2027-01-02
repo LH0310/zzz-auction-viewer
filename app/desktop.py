@@ -345,7 +345,7 @@ class Viewer:
         result=self.worker.result;packet=self.feed.packet
         if not self.worker.thread.is_alive():return status('识别线程已停止','请退出助手再打开')
         if not result or not packet or result[0]!=self.worker.epoch:
-            return status('已连接游戏','等候拍卖画面 · 建议使用 16∶9 无边框')
+            return status('已连接游戏','等候拍卖画面 · 支持 16∶9 和 16∶10')
         _,x,original,stamp=result
         age=now-stamp
         view=guard_view(x,original,packet[2],age)

@@ -4,13 +4,15 @@
 
 玩《绝区零》拍卖大亨时，在小窗里看**哪张线索值得买、箱子大概值多少、竞价到哪儿该停**。支持大众场、新贵场和富豪场。助手只读取游戏窗口画面，所有操作都由你在游戏里完成。
 
-**[下载正式版 v1.2.0 · Windows 10 / 11 x64 离线版](https://github.com/LH0310/zzz-auction-viewer/releases/download/v1.2.0/AuctionViewer-v1.2.0-win-x64.exe)** · [发布页](https://github.com/LH0310/zzz-auction-viewer/releases/tag/v1.2.0) · [校验文件](https://github.com/LH0310/zzz-auction-viewer/releases/download/v1.2.0/SHA256SUMS)
+**[下载正式版 v1.3.0 · Windows 10 / 11 x64 离线版](https://github.com/LH0310/zzz-auction-viewer/releases/download/v1.3.0/AuctionViewer-v1.3.0-win-x64.exe)** · [发布页](https://github.com/LH0310/zzz-auction-viewer/releases/tag/v1.3.0) · [校验文件](https://github.com/LH0310/zzz-auction-viewer/releases/download/v1.3.0/SHA256SUMS)
 
 > 非官方工具，未获得游戏运营方明确授权。即使只看屏、手动操作，也存在账号处罚风险。请先阅读[授权说明](RIGHTS.md)，仅在获准的环境中使用。
 
-**v1.2.0 新增富豪场历史箱检索。** 内置 4,764 个匿名箱型。至少八件物品吻合、领先其他候选且通过线索检查时，终拍会标出吻合件数和历史货值。历史吻合仍可能误判，尤其是玩法或物价调整后。
+**v1.3.0 改进富豪场历史箱检索和线索购买。** 内置 4,764 个匿名箱型。至少八件物品吻合、领先其他候选且通过线索检查时，终拍会标出吻合件数和历史货值。历史吻合仍可能误判，尤其是玩法或物价调整后。
 
-当前开发版在至少 8 件可比物品全部吻合、领先第二名至少 5 件且通过线索检查时，直接采用历史货值。其他通过检查的匹配仍按历史货值九成、常规估值一成计算。没有常规估值时仍只采用历史货值。
+至少 8 件可比物品全部吻合、领先第二名至少 5 件且通过线索检查时，直接采用历史货值。其他通过检查的匹配仍按历史货值九成、常规估值一成计算。没有常规估值时仍只采用历史货值。
+
+富豪场确认菜单出现过 Z 级专属卡后，助手会将只问「最高品质」的付费卡标为「预计重复」。这条推断只影响选卡和线索竞拍，不计入货值。
 
 升级前请先退出旧版，再双击新版 EXE。首次选择安装位置时，建议预留足够空间用于迁移旧记录。默认安装包含 355 件藏品的图标匹配特征。
 
@@ -23,7 +25,7 @@
 1. **下载上面的 EXE**。文件没有代码签名，请核对发布来源和 SHA-256，遵循设备安全策略。
 2. **双击启动**。首次运行会自动解压、校验模型并自检，请等小窗出现。以后双击同一个文件即可。无需管理员权限，也不用装 Python、Go、Rust 或 CUDA Toolkit。没有可用的 CUDA 驱动时会使用 CPU。
 3. **选择终拍偏好**。首次启动时，在小窗中点选「长期收益」「均衡」或「低波动」。跳过会使用默认的「长期收益」。已选过的用户升级后保留原设置。
-4. **切回游戏，进入拍卖大亨**。建议使用 16∶9 无边框窗口。看到小窗显示场次、角色和轮次后，先和游戏画面核对，再参考建议。
+4. **切回游戏，进入拍卖大亨**。支持 16∶9 窗口和上下有黑边的 16∶10 画面。助手会对 16∶10 客户区居中裁切，若画面被拉伸或界面错位，请切回 16∶9。看到小窗显示场次、角色和轮次后，先和游戏画面核对，再参考建议。
 
 遇到连接或识别问题？[查看如何导出诊断并提 Issue](#connection-help)
 
@@ -120,7 +122,7 @@ python app/replay_diagnostic.py report.json --summary
 
 ![设置面板底部，导出诊断在完成左侧](docs/images/settings.png)
 
-没有「导出诊断」按钮时，请先退出旧版，下载本页顶部的 v1.2.0。若无法打开小窗，可直接在 Issue 里写明助手版本、报错和复现步骤，按 Win+R 输入 `winver` 查看并补充 Windows 内部版本号。
+没有「导出诊断」按钮时，请先退出旧版，下载本页顶部的 v1.3.0。若无法打开小窗，可直接在 Issue 里写明助手版本、报错和复现步骤，按 Win+R 输入 `winver` 查看并补充 Windows 内部版本号。
 
 <details>
 <summary>公开版能识别什么？会保存截图吗？</summary>
@@ -149,10 +151,10 @@ python app/replay_diagnostic.py report.json --summary
 在下载目录打开命令提示符，运行以下命令，将输出与发布页的 `SHA256SUMS` 逐位核对。摘要可以检查文件是否发生变化，无法确认发布者身份。
 
 ```bat
-certutil -hashfile AuctionViewer-v1.2.0-win-x64.exe SHA256
+certutil -hashfile AuctionViewer-v1.3.0-win-x64.exe SHA256
 ```
 
-- 只做离线自检可运行 `AuctionViewer-v1.2.0-win-x64.exe --check`。
+- 只做离线自检可运行 `AuctionViewer-v1.3.0-win-x64.exe --check`。
 - 卸载时关闭小窗，删除下载的 EXE 和安装位置下对应的版本目录。删除设置、历史记录和学习数据前请先备份，详见[隐私说明](PRIVACY.md)。
 - 第三方依赖和许可见[构建说明](packaging/README.md)。
 

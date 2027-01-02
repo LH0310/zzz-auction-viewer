@@ -70,7 +70,7 @@ def offer_rows(offers):
     return [(c.get("id"), c.get("price"), c.get("given")) for c in offers]
 
 
-def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
+def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=(), *, skip_highest=False):
     info = dict(context or {})
     menu, prices = post.get("_purchase", (None, {}))
     active = quote_ids(phase, rows, tiles)
@@ -101,7 +101,11 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
             picks.append(dict(slot=j+1, name=txt(k), fee=price, budget=None, gain=None,
                               dominated=True, priceLabel="同价已覆盖", why="同价另有卡能看到全部这些信息"))
             continue
-        if k in prices:
+        if skip_highest and k == 8001 and not given:
+            # This is a menu decision, not a learned answer or a new box weight.
+            budget, why = 0, "本局出现过 Z 级专属卡，最高品质预计为 Z，建议省下卡费"
+            precision, caps = dict(offerInferred=True), []
+        elif k in prices:
             budget, why, precision, caps = prices[k]
         elif prices:
             budget, why, precision, caps = 0, SPARSE_QUOTE, None, []
@@ -129,7 +133,9 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
             why=f"{count} 件合看 · {method} · 模型估计增收 {budget:,} 币"
         if precision and precision.get("ignoredOutline") and budget:
             why = ("已有 S，按有无 Z 判断最高品质" if k == 3005 else "仅用品质和品类") + f" · 模型估计增收 {budget:,} 币"
-        if precision and not budget and not precision.get("known"):
+        if precision and precision.get("offerInferred"):
+            hint = "预计重复 · 跳过"
+        elif precision and not budget and not precision.get("known"):
             drop = precision.get("before", 0) - precision.get("after", 0)
             hint = "暂不建议付费"
             if drop > 0:
@@ -204,7 +210,7 @@ def choose(bank, post, phase, r, rows, reach, spent, context=None, tiles=()):
     )
 
 
-def information_hint(rows, price, facts, closed, received, tiles=()):
+def information_hint(rows, price, facts, closed, received, tiles=(), *, skip_highest=False):
     """Rank equal-price private offers by coverage, without estimating profit."""
     from game_rules import CARDS, GRADES, reveal_fields
 
@@ -217,6 +223,8 @@ def information_hint(rows, price, facts, closed, received, tiles=()):
     def rank(k):
         if k not in active:
             return 0, "同价另有卡能看到全部这些信息"
+        if k == 8001 and skip_highest:
+            return 0, "已见 Z 级专属卡，预计重复"
         if k == 8001 and proven_highest(facts, tiles):
             return 0, "最高品质已确定"
         if k in facts or (k in received and CARDS[k]["f"] != 2):
@@ -357,7 +365,10 @@ class MenuAdvice:
                     c["valueStable"]=bool(n>=16 and blocks and radius<=max(500,.15*c["budget"]))
                     c["blockGap"]=round(spread)
         best=max(cards,key=lambda c:c["gain"])
-        enough=all(c["samples"]>=3 for c in cards)
+        enough=all(c["samples"]>=3 or (c.get("precision") or {}).get("offerInferred") for c in cards)
+        for c in cards:
+            if (c.get("precision") or {}).get("offerInferred"):
+                c["estimateRange"]=[0,0]
         certain=enough and best["estimateRange"][0]>best["fee"]
         passed=enough and all(c["estimateRange"][1]<=c["fee"] for c in cards)
         close=sorted(c["slot"] for c in cards if enough and c["gain"]>0

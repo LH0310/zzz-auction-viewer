@@ -134,6 +134,8 @@ class Reader:
     self.rates=Continuation().before('');self.sync_reach()
     self.memo={};self.hero=None
     self.numeric=NumericEvidence();self.facts={}
+    self.menu_z_seen=False
+    self.offer_mode=os.getenv("AUCTION_OFFER_PRESENCE","menu")
     self.room=False;self.started=False;self.done=False;self.lastRound=0;self.phase=None;self.endVotes=0;self.spent=None
 
  def _clear_grid(self):
@@ -1182,7 +1184,8 @@ class Reader:
         and not any(self.audit.get(k) for k in ('unstable_grid','deferred_marks','value_conflict',
                     'skill_transition','unverified_rare','picker_open','disputed_rare'))):
         hint=information_hint(private_rows,self.rules.buy_price,self.facts,self.key[0],
-                              {k for _,_,k in self.book.entries}.union(self.audit.get("complete_reveals", ())),self.tiles)
+                              {k for _,_,k in self.book.entries}.union(self.audit.get("complete_reveals", ())),self.tiles,
+                              skip_highest=self.skip_highest_card())
         if hint:view.update(hint,mode='read',informationOnly=True)
     self.price_axis.project(view,preview=not (self.issue or self.grid_disputed or self.audit.get('grid_suspended')))
     return view
@@ -1943,6 +1946,7 @@ class Reader:
                     and all(not g or ('buy',r,k) in self.book.entries for k,_,g in rows))
     second=extra_free or second_purchase(self,r,rows,current_fee)
     if second:self.audit['second_purchase']=True
+    self.observe_menu_targets(phase)
     info=self.update(im);info['round']=r
     if self.issue and not (phase=='buy' and self.issue==SPARSE):return out('wait','暂停建议',self.issue,**info)
     if phase=='buy' and self.rush_vote and not self.rush_round:
@@ -1996,6 +2000,17 @@ class Reader:
             info['menuSeconds']=clock.result
         info['menuElapsed']=int(now-self.menu_clock[3])
     return self.choose(phase,r,rows,info)
+ def observe_menu_targets(self,phase):
+    if (self.offer_mode=="menu" and self.room and not self.issue
+        and not self.grid_disputed and not self.collection.conflict):
+        from valuation.offer_presence import observe
+        self.menu_z_seen |= (2,5) in observe(frozenset(),self.audit,phase,self.venue)
+
+ def skip_highest_card(self):
+    from game_rules import grade_signals
+    return (self.menu_z_seen and self.rules==WEALTHY and not self.collection.conflict
+            and 8001 not in self.facts and 0 not in grade_signals(self.facts,4)
+            and not self.audit.get("value_conflict"))
  def choose(self,phase,r,rows,info):
     actionable=info.get('secondPurchase') or not any(given for _,_,given in rows)
     if (self.p and (self.p.get("cellPrice") or {}).get("exact")
@@ -2014,6 +2029,7 @@ class Reader:
         if mixed:
             self.price_axis.remember(info,mixed,(self.view,self.pub[2] if self.pub else None))
             return out("pass","历史箱匹配 · 暂停购买",f'{hit["score"]}/{hit["visible"]} 件吻合 · 历史货值 '+coins(hit["value"]),**info)
+    skip_highest=any(k==8001 and not given for k,_,given in rows) and self.skip_highest_card()
     active=(r,quote_ids(phase,rows,self.tiles),self.reach,self.spent or 0,phase)
     ready=(self.box and self.box.get('_purchase',(None,))[0]==active
            and actionable)
@@ -2030,6 +2046,10 @@ class Reader:
             if len(active[1]) != len(rows):
                 caps=dict(zip(active[1],quick['caps']))
                 quick=dict(quick,caps=[caps.get(k) for k,_,_ in rows])
+            if skip_highest:
+                quick=dict(quick,caps=[0 if k==8001 and not given else v
+                           for v,(k,_,given) in zip(quick['caps'],rows)])
+                quick['sparse']=[i for i in quick['sparse'] if rows[i][0]!=8001]
             gains=[(v-price,-i) for i,(v,(_,price,_)) in enumerate(zip(quick['caps'],rows),1)
                    if v is not None and price is not None]
             hint='按卡片顺序 · 仍在复核'
@@ -2045,7 +2065,8 @@ class Reader:
         post["_menuPhase"]=phase
     if self.box and self.box.get("_purchase"):
         post=dict(post,_purchase=self.box["_purchase"])
-    view=choose(self.bank,post,phase,r,rows,self.reach,self.spent or 0,info,self.tiles)
+    view=choose(self.bank,post,phase,r,rows,self.reach,self.spent or 0,info,self.tiles,
+                skip_highest=skip_highest)
     if self.stream and actionable:
         self.menu_advice.apply(view,(self.key,phase,r,self.reach,self.spent),time.monotonic())
     if phase=='lot':

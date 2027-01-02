@@ -1,6 +1,6 @@
 # 离线验证
 
-在 Windows 上运行 `AuctionViewer-v1.2.0-win-x64.exe --check` 可检查识别资源、图鉴、格盘、三个场次的估值和悬浮窗渲染。自检不连接游戏。
+在 Windows 上运行 `AuctionViewer-v1.3.0-win-x64.exe --check` 可检查识别资源、图鉴、格盘、三个场次的估值和悬浮窗渲染。自检不连接游戏。
 
 ## 富豪场历史箱
 
